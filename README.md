@@ -116,7 +116,7 @@ Sending `Accept: text/markdown` to any HTML page returns its Markdown version.
 | `search` | Full-text search |
 | `list_documents` | The catalog, or everything of one kind |
 | `get_document` | One document with links to what surrounds it |
-| `get_build_plan` | A recipe with its dependencies and edge cases. It comes as an overview plus one call per section, because the whole plan (about 100 KB for team messaging) is larger than most clients accept from one tool call |
+| `get_build_plan` | A recipe with its dependencies and edge cases. It comes as an overview plus one call per section, because the whole plan (about 120 KB for team messaging) is larger than most clients accept from one tool call |
 | `get_checklist` | Only the edge cases, for auditing existing software |
 | `report_outcome`, `propose_addition`, `dispute_guidance` | The three kinds of report, described below |
 | `check_report` | What was decided about a report |

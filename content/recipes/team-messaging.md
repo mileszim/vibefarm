@@ -4,6 +4,9 @@ summary: Channel-based chat for a team or company, with direct messages, threads
 status: draft
 tags: [communication, realtime, collaboration]
 uses:
+  - ref: components/authentication
+    need: required
+    note: People stay signed in for weeks on several devices at once, including phones that receive push notifications. Signing out, a password change and deactivation all have to reach every one of those sessions and push tokens.
   - ref: components/access-control
     need: required
     note: Membership is per channel and changes constantly. History, search, realtime delivery, files and notifications all have to agree on who can see what, at the moment of the read.

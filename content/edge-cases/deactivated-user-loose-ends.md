@@ -4,6 +4,7 @@ summary: Deactivating a person must end every way they can act or receive data, 
 applies_to:
   - components/access-control
   - recipes/team-messaging
+  - components/authentication
 level: must
 ---
 

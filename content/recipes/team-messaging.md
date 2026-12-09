@@ -64,6 +64,7 @@ Usually wanted soon after:
 - **Reactions**, **file attachments**, **search**, **link previews**.
 - **Notification preferences**: per channel, do-not-disturb hours, mobile versus desktop.
 - **Presence and typing indicators.**
+- **Scheduled messages**: written now, sent later. A scheduled send is a queued write, so it goes through the same permission check as a live send at the moment it is sent, not only when it was written.
 
 Only when the organisation is bigger:
 

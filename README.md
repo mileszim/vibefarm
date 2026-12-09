@@ -226,3 +226,7 @@ Set `GITHUB_REPO` in [apps/web/lib/site.ts](apps/web/lib/site.ts) once the repos
 ## Contributing
 
 The most useful contribution is one edge case you have met in production: what happened, what a correct system does instead, and how to check. Either send it as an `addition` report (see above), or run `pnpm content:new edge-cases <slug>`, fill it in, run `pnpm content:validate`, and open a pull request. New guidance starts as `draft`.
+
+## License
+
+[MIT](LICENSE), for both the code and the content.

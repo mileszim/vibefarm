@@ -1,0 +1,28 @@
+{
+  "name": "@vibefarm/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --port 5174 --strictPort",
+    "build": "vite build",
+    "deploy": "cf deploy",
+    "smoke": "node scripts/smoke.ts",
+    "typecheck": "cf workers types && tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "@vibefarm/db": "workspace:*",
+    "@vibefarm/knowledge": "workspace:*",
+    "agents": "^0.34.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.10",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "^26.6.11",
+    "cf": "1.0.0-rc.9",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "vibefarm",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm db:setup && pnpm --filter @vibefarm/web dev",
+    "dev:mcp": "pnpm --filter @vibefarm/mcp dev",
+    "build": "pnpm --filter @vibefarm/web build && pnpm --filter @vibefarm/mcp build",
+    "deploy": "pnpm --filter @vibefarm/web run deploy",
+    "deploy:mcp": "pnpm --filter @vibefarm/mcp run deploy",
+    "typecheck": "pnpm -r typecheck",
+    "content:validate": "pnpm --filter @vibefarm/knowledge validate",
+    "content:new": "pnpm --filter @vibefarm/knowledge new",
+    "db:generate": "pnpm --filter @vibefarm/db generate",
+    "db:setup": "pnpm --filter @vibefarm/db migrate:local && pnpm --filter @vibefarm/db sync:local",
+    "db:setup:remote": "pnpm --filter @vibefarm/db migrate:remote && pnpm --filter @vibefarm/db sync:remote",
+    "reports": "pnpm --filter @vibefarm/db reports"
+  }
+}

@@ -1,13 +1,16 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   REPORT_STATUS_INFO,
   checkReport,
+  isReportId,
   parseReport,
+  reportRefs,
   reportSubject,
   summarizeReport,
   type Collection,
   type Doc,
+  type ReferencedReport,
   type Report,
   type ReportIssue,
   type Use,
@@ -148,10 +151,33 @@ export async function getReport(db: Database, id: string): Promise<schema.Report
   return rows[0] ?? null;
 }
 
-const ID_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
-const REPORT_ID = /^rpt_[a-z0-9]{24}$/;
+/**
+ * The earlier reports that a report names by ID in place of a document (see
+ * `reportRefs`), keyed by ID. An ID that matches no report is left out, and
+ * `checkReport` then says it does not exist.
+ */
+export async function loadReferencedReports(db: Database, report: Report): Promise<Map<string, ReferencedReport>> {
+  const ids = reportRefs(report);
+  if (ids.length === 0) return new Map();
+  const rows = await db.select().from(schema.reports).where(inArray(schema.reports.id, ids));
+  return new Map(rows.map((row) => [row.id, referencedReport(row)]));
+}
 
-export const isReportId = (value: string): boolean => REPORT_ID.test(value);
+/** What another report, or drafting, needs to know about a stored report. */
+export function referencedReport(row: schema.ReportRow): ReferencedReport {
+  const payload = row.payload;
+  return {
+    id: row.id,
+    type: row.type,
+    status: row.status,
+    kind: payload.type === "addition" ? payload.kind : null,
+    title: payload.type === "addition" ? payload.title : null,
+    summary: payload.type === "addition" ? payload.summary : null,
+    resultDocId: row.resultDocId,
+  };
+}
+
+const ID_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 
 /** `rpt_` plus 24 random characters: about 120 bits, so the ID can serve as a private link. */
 function newReportId(): string {
@@ -176,7 +202,7 @@ export async function submitReport(db: Database, collection: Collection, input: 
   const parsed = parseReport(input);
   if (!parsed.report) return { ok: false, reason: "shape", issues: parsed.issues };
 
-  const issues = checkReport(collection, parsed.report);
+  const issues = checkReport(collection, parsed.report, await loadReferencedReports(db, parsed.report));
   if (issues.length > 0) return { ok: false, reason: "content", issues };
 
   const stored = await insertReport(db, parsed.report, newReportId(), await fingerprintOf(parsed.report));
@@ -200,6 +226,8 @@ export function publicReport(row: schema.ReportRow, baseUrl: string, review: sch
     status: row.status,
     status_meaning: REPORT_STATUS_INFO[row.status],
     resolution: row.resolution,
+    // Once an addition is accepted, the document it became. Later reports can name it instead of this report's ID.
+    document: row.status === "accepted" ? row.resultDocId : null,
     automated_review:
       review && review.state === "done" && review.verdict && review.reply
         ? {

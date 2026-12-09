@@ -89,6 +89,12 @@ export const reports = sqliteTable(
     status: text("status").$type<ReportStatus>().notNull().default("received"),
     /** A maintainer's reply to whoever sent the report. */
     resolution: text("resolution"),
+    /**
+     * Additions: the document the report became, recorded when it is drafted or
+     * set by a maintainer. Later reports may name this report by its ID; drafting
+     * them replaces that ID with this one.
+     */
+    resultDocId: text("result_doc_id"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     resolvedAt: integer("resolved_at", { mode: "timestamp" }),
   },

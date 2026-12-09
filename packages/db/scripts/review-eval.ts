@@ -29,7 +29,8 @@ const clean = (value: unknown): string => String(value ?? "").replace(/[\u0000-\
 /** The stand-in model: answers each fixture with its scripted answers, in order, and checks the prompt it was given. */
 function fakeFor(fixture: Fixture): ReviewModel {
   return fakeModel((request: ModelRequest, call) => {
-    if (/\{\{\w+\}\}/.test(request.user)) throw new Error("the prompt still has an unfilled placeholder");
+    // Report text may quote templates ("Welcome, {{name}}"), and fillTemplate never substitutes inside it, so look outside it.
+    if (/\{\{\w+\}\}/.test(request.user.replace(/<report>[\s\S]*<\/report>/, ""))) throw new Error("the prompt still has an unfilled placeholder");
     if ((request.user.match(/<\/report>/g) ?? []).length !== 1) throw new Error("report text closed the <report> tag");
     const answer = fixture.fake[Math.min(call, fixture.fake.length - 1)];
     return typeof answer === "string" ? answer : JSON.stringify(answer);
@@ -56,7 +57,8 @@ const started = Date.now();
 for (const fixture of fixtures) {
   // A fixture must be a report the endpoint would accept, or it tests nothing.
   const parsed = parseReport(fixture.report);
-  const issues = parsed.report ? checkReport(collection, parsed.report) : parsed.issues;
+  const referenced = new Map((fixture.referenced ?? []).map((report) => [report.id, report]));
+  const issues = parsed.report ? checkReport(collection, parsed.report, referenced) : parsed.issues;
   if (!parsed.report || issues.length > 0) {
     wrong++;
     console.log(`FIXTURE BROKEN  ${fixture.name}: ${issues.map((issue) => `${issue.path} ${issue.message}`).join("; ")}`);
@@ -68,7 +70,7 @@ for (const fixture of fixtures) {
   let line: string;
   let ok = false;
   try {
-    const outcome = await runReview(model, parsed.report, collection, await findSimilar(db, parsed.report));
+    const outcome = await runReview(model, parsed.report, collection, await findSimilar(db, parsed.report), referenced);
     const seconds = ((Date.now() - t) / 1000).toFixed(0);
     if (outcome.state === "failed") {
       line = `failed after ${outcome.attempts} calls: ${clean(outcome.error)}`;

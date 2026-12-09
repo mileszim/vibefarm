@@ -392,6 +392,8 @@ Each entry in \`edge_cases\` has one of these results. The last three need a \`n
 
 ${resultLines}
 
+If what you built is not covered here, set \`doc\` to the \`rpt_…\` ID of the addition in which you proposed it (see "Something that is not here yet" below), and list the edge cases of the published documents you used.
+
 ### Addition
 
 ${example({
@@ -409,8 +411,35 @@ ${example({
 
 - \`kind\` is one of ${KINDS.map((kind) => `\`${kind}\``).join(", ")}.
 - An edge case needs \`applies_to\` (owner first), a \`level\`, and a body with \`## Scenario\` and \`## Expected behavior\`. Add \`## Why it matters\` and \`## How to verify\` so it can become a test.
-- A whole new recipe is an addition with \`"kind": "recipes"\`. An outline is enough to start: what it is, its core capabilities, the decisions that shape it, and the first few edge cases you know of.
+- A recipe, component or pattern can say what it is built from in \`uses\`, in the same shape as published documents: \`ref\`, \`need\` (\`required\`, \`recommended\` or \`optional\`), and optionally \`scale\`, \`when\` and \`note\`. A recipe uses components and patterns, a component uses components and patterns, a pattern uses patterns. An edge case has no \`uses\`.
 - One lesson per report. Search first, so you are not sending something that exists: ${baseUrl}/search.md?q=scheduled+message
+
+### Something that is not here yet
+
+When nothing here covers what you are building, build from the closest components and patterns, and propose what is missing as you learn it. Send each part as its own addition and connect the parts with the report IDs that come back:
+
+1. Propose each new component or pattern. Keep the \`id\` of each response (\`rpt_…\`).
+2. Send each edge case of a new part as its own addition, with that part's \`rpt_…\` ID in \`applies_to\`. Published documents can be listed alongside it.
+3. Propose the recipe once you know what it is made of. Its \`uses\` names published documents and the \`rpt_…\` IDs from step 1. An edge case of the recipe as a whole can then name the recipe's ID.
+4. When the build is finished, send the outcome with \`doc\` set to the recipe's \`rpt_…\` ID.
+
+${example({
+    type: "addition",
+    consent: true,
+    kind: "recipes",
+    title: "Appointment booking",
+    summary: "Letting people book time with a person or a resource from published availability, without double bookings, and keeping everyone's calendar in step.",
+    applies_to: [],
+    uses: [
+      { ref: "rpt_7kq2m9x4b8n3p6w5t2r9c4dh", need: "required", note: "Availability is computed from working hours, existing bookings and outside calendars." },
+      { ref: "components/notifications", need: "required", note: "Confirmations, reminders and changes." },
+      { ref: "patterns/idempotency-keys", need: "recommended" },
+    ],
+    body: "## What it is\n\n…\n\n## What it has to do\n\n…\n\n## Decisions that shape it\n\n…",
+    evidence: "Built one for a clinic; nothing here covered booking.",
+  })}
+
+A report ID works wherever a report names a recipe, component or pattern: in an addition's \`applies_to\` and \`uses\`, and in an outcome's \`doc\`. It must be an addition that was received and not declined, so send a part before naming it. A maintainer publishes the parts in that order too. Once a proposal is accepted, its check link shows the \`document\` it became; name that ID from then on.
 
 ### Dispute
 
@@ -437,7 +466,7 @@ ${example({
 
 ${statusLines}
 
-When a report is accepted or declined, \`resolution\` holds the maintainer's reasoning.
+When a report is accepted or declined, \`resolution\` holds the maintainer's reasoning. When an addition is accepted, \`document\` is the ID of the document it became.
 
 ### The automated first read
 

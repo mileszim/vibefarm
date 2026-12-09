@@ -9,7 +9,7 @@ import {
   type ReviewModel,
   type ReviewOutcome,
 } from "@vibefarm/knowledge";
-import { getReport, searchDocs, type Database } from "./index.ts";
+import { getReport, loadReferencedReports, searchDocs, type Database } from "./index.ts";
 import { reports, reviews, type ReportRow, type ReviewRow, type ReviewTrigger } from "./schema.ts";
 
 /**
@@ -104,7 +104,13 @@ export async function reviewNow(
   trigger: ReviewTrigger = "manual",
 ): Promise<ReviewRow> {
   const createdAt = new Date();
-  const outcome = await runReview(model, report.payload, collection, await findSimilar(db, report.payload));
+  const outcome = await runReview(
+    model,
+    report.payload,
+    collection,
+    await findSimilar(db, report.payload),
+    await loadReferencedReports(db, report.payload),
+  );
   const [row] = await db
     .insert(reviews)
     .values({ reportId: report.id, trigger, createdAt, ...resultColumns(outcome, new Date()) })
@@ -163,7 +169,13 @@ export async function processReviewMessage(deps: ReviewDeps, reportId: string, a
 
   try {
     const collection = await deps.collection();
-    const outcome = await runReview(model, report.payload, collection, await findSimilar(db, report.payload));
+    const outcome = await runReview(
+      model,
+      report.payload,
+      collection,
+      await findSimilar(db, report.payload),
+      await loadReferencedReports(db, report.payload),
+    );
     await db.update(reviews).set(resultColumns(outcome, new Date())).where(eq(reviews.id, claim.id));
     return { action: "ack", note: outcome.state === "done" ? `${outcome.result.verdict} (${outcome.result.confidence})` : `failed: ${outcome.error}` };
   } catch (error) {

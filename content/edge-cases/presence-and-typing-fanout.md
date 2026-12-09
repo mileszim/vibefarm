@@ -3,7 +3,6 @@ title: Presence and typing indicators swamp the realtime system
 summary: Presence and typing signals are far more numerous than messages. They need to be throttled, sent only to people who can currently see them, never stored, and safe to drop.
 applies_to:
   - recipes/team-messaging
-  - components/realtime-delivery
 level: should
 scale: medium
 when: you show who is online or who is typing

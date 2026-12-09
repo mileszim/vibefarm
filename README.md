@@ -166,7 +166,7 @@ The Markdown files are the source of truth for everything published, reviewed th
 Everything runs on Cloudflare. One-time setup:
 
 1. `cd apps/web && pnpm exec cf auth login`
-2. `pnpm exec cf d1 create vibefarm`, then put the database's UUID in [packages/db/src/database.ts](packages/db/src/database.ts).
+2. `pnpm exec cf d1 create --name vibefarm`, then put the ID it prints in [packages/db/src/database.ts](packages/db/src/database.ts) as `COMMITTED_DATABASE_ID`. The ID is not a secret and is meant to be committed. If you are deploying a fork, you can set `VIBEFARM_D1_ID` in your environment instead of editing the file.
 3. From the repository root: `pnpm db:setup:remote`
 4. `pnpm deploy` for the site, and `pnpm deploy:mcp` for the MCP server
 

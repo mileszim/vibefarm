@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DATABASE_ID } from "../src/database.ts";
+import { DATABASE_ID, PLACEHOLDER_DATABASE_ID } from "../src/database.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, "../../../apps/web");
@@ -19,9 +19,9 @@ export function target(args: string[]): { local: boolean; database: string; labe
     console.error("Pass exactly one of --local or --remote.");
     process.exit(1);
   }
-  if (!local && DATABASE_ID.startsWith("00000000-")) {
+  if (!local && DATABASE_ID === PLACEHOLDER_DATABASE_ID) {
     console.error(
-      "DATABASE_ID in packages/db/src/database.ts is still the local placeholder. Create the D1 database and put its UUID there first.",
+      "There is no real D1 database ID yet. Create the database (cf d1 create --name vibefarm), then put its ID in packages/db/src/database.ts or set VIBEFARM_D1_ID.",
     );
     process.exit(1);
   }

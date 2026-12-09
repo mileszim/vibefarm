@@ -3,7 +3,6 @@ title: Messages ordered by timestamp appear out of order
 summary: Ordering by client or server timestamps puts messages in different orders for different people. Order must come from a sequence number the server assigns per conversation.
 applies_to:
   - recipes/team-messaging
-  - patterns/event-sequencing
 level: must
 ---
 

@@ -10,7 +10,6 @@ tags:
   - jobs
 applies_to:
   - recipes/team-messaging
-  - components/access-control
 level: must
 when: you let people schedule a message to be sent later
 ---
@@ -37,7 +36,7 @@ A scheduled send is a write authorised in the past and executed in the future. I
 - When an account is deactivated, all of its pending scheduled messages are cancelled. There is nobody to notify: the person can no longer sign in. See [A deactivated account leaves live access behind](/edge-cases/deactivated-user-loose-ends).
 - An item that reaches the send job and fails the check there is marked failed, not retried, and the author gets a private notice naming the reason.
 - Cancelled and failed items are kept for their author for a stated period, for example 30 days, and then deleted. They are never silently discarded.
-- When the author still has permission, the message is posted exactly once, even if the job runs twice or is retried after a crash. See [A retried send posts the message twice](/edge-cases/duplicate-message-on-retry).
+- When the author still has permission, the message is posted exactly once, even if the job runs twice or is retried after a crash. See [A retried create makes a second copy](/edge-cases/duplicate-message-on-retry).
 - The channel and author the job checks against come from the stored scheduled item, not from anything supplied at send time.
 
 ## Why it matters

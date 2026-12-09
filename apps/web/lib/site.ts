@@ -35,15 +35,23 @@ export function agentPrompt(doc: Doc, baseUrl: string): string {
   const url = `${baseUrl}/${doc.id}`;
   switch (doc.kind) {
     case "recipes":
-      return `Build ${withArticle(doc.title.toLowerCase())} application using the recipe and engineering knowledge at ${url}/full.md. Adapt it to my existing codebase, technology stack and requirements. Before you write code, tell me which parts you plan to leave out and why, and ask me about any decisions the recipe says are mine to make.`;
+      return `Build ${withArticle(inSentence(doc.title))} application using the recipe and engineering knowledge at ${url}/full.md. Adapt it to my existing codebase, technology stack and requirements. Before you write code, tell me which parts you plan to leave out and why, and ask me about any decisions the recipe says are mine to make.`;
     case "components":
     case "patterns":
-      return `Use the engineering knowledge at ${url}/full.md to implement or review ${doc.title.toLowerCase()} in my codebase. Adapt it to my stack, and turn the edge cases that apply into tests.`;
+      return `Use the engineering knowledge at ${url}/full.md to implement or review ${inSentence(doc.title)} in my codebase. Adapt it to my stack, and turn the edge cases that apply into tests.`;
     case "edge-cases":
       return `Check whether my codebase handles this edge case: ${url}.md. If it does not, show me where it goes wrong, fix it, and add a test based on the "How to verify" section.`;
   }
 }
 
+/** A title lowercased to sit inside a sentence, keeping acronyms such as "AI" as they are. */
+function inSentence(title: string): string {
+  return title
+    .split(" ")
+    .map((word) => (/^[A-Z0-9]{2,}$/.test(word) ? word : word.toLowerCase()))
+    .join(" ");
+}
+
 function withArticle(phrase: string): string {
-  return `${/^[aeiou]/.test(phrase) ? "an" : "a"} ${phrase}`;
+  return `${/^[aeiou]/i.test(phrase) ? "an" : "a"} ${phrase}`;
 }

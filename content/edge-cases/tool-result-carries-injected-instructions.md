@@ -5,6 +5,7 @@ status: draft
 tags: [ai, prompt-injection, permissions]
 applies_to:
   - recipes/mcp-server
+  - components/agent-access
 level: should
 ---
 

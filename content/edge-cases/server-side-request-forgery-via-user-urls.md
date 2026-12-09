@@ -4,8 +4,9 @@ summary: Whenever the server fetches a URL a user provided, such as a webhook ta
 applies_to:
   - components/webhook-delivery
   - recipes/team-messaging
+  - recipes/knowledge-base
 level: must
-when: the server fetches URLs supplied by users, such as webhook targets or link previews
+when: the server fetches URLs supplied by users, such as webhook targets, link previews or pages to import
 sources:
   - title: OWASP Server-Side Request Forgery Prevention Cheat Sheet
     url: https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html

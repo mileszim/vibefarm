@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { compose, type Collection } from "./compose.ts";
 import { headings } from "./markdown.ts";
-import type { Report } from "./report.ts";
+import { isReportId, reportRefs, type ReferencedReport, type ReferencedReports, type Report } from "./report.ts";
 import {
   DRAFT_ADDITION,
   DRAFT_SYSTEM,
@@ -300,8 +300,10 @@ export function checkReviewAnswer(text: string, report: Report, collection: Coll
     return { ok: false, error: (error as Error).message };
   }
 
-  const known = (id: string) => collection.byId.has(id);
-  const base = (answer: { verdict: ReviewVerdict; confidence: ReviewConfidence; reasons: string[]; reply: string; concerns: string[] }) => ({
+  // Earlier proposals that the report itself names count as known: they are where new documents will be.
+  const proposals = new Set(reportRefs(report));
+  const known = (id: string) => collection.byId.has(id) || proposals.has(id);
+  const base =(answer: { verdict: ReviewVerdict; confidence: ReviewConfidence; reasons: string[]; reply: string; concerns: string[] }) => ({
     verdict: answer.verdict,
     confidence: answer.confidence,
     reasons: answer.reasons.slice(0, MAX_REASONS).map((reason) => cut(reason, MAX_REASON_CHARS)),
@@ -313,7 +315,11 @@ export function checkReviewAnswer(text: string, report: Report, collection: Coll
     const parsed = additionReviewSchema.safeParse(value);
     if (!parsed.success) return { ok: false, error: issuesOf(parsed.error) };
     const answer = parsed.data;
-    const unknownIds = [...(answer.duplicate_of ? [answer.duplicate_of] : []), ...answer.suggested.applies_to].filter((id) => !known(id));
+    // A duplicate is of something published; where it belongs may also be a proposal the report names.
+    const unknownIds = [
+      ...(answer.duplicate_of && !collection.byId.has(answer.duplicate_of) ? [answer.duplicate_of] : []),
+      ...answer.suggested.applies_to.filter((id) => !known(id)),
+    ];
     if (unknownIds.length > 0) return { ok: false, error: `names documents that do not exist: ${unknownIds.slice(0, 5).join(", ")}` };
     if (answer.verdict === "duplicate" && !answer.duplicate_of) return { ok: false, error: 'verdict "duplicate" without duplicate_of' };
     return {
@@ -417,6 +423,21 @@ export function documentForPrompt(doc: Doc): string {
   return `<document id="${doc.id}">\n---\n${frontmatter}\n---\n\n${doc.body}\n</document>`;
 }
 
+/**
+ * An earlier proposal that a report names by ID, wrapped in `<proposal id="...">`.
+ * Its title and summary were written by a stranger, so every `<` is replaced
+ * and nothing in them can close the tag.
+ */
+export function proposalForPrompt(proposal: ReferencedReport): string {
+  const safe = (value: string | null) => (value ?? "").replaceAll("<", "‹").replace(/\s+/g, " ").trim();
+  const kind = proposal.kind ? KIND_INFO[proposal.kind].singular.toLowerCase() : "unknown";
+  return `<proposal id="${proposal.id}">\nkind: ${kind}\ntitle: ${safe(proposal.title)}\nsummary: ${safe(proposal.summary)}\nstatus: proposed, not published\n</proposal>`;
+}
+
+/** The earlier proposals a report names, in the order it names them. */
+const proposalsFor = (report: Report, referenced: ReferencedReports): ReferencedReport[] =>
+  reportRefs(report).flatMap((id) => referenced.get(id) ?? []);
+
 /** Every document as one line: ID, title, summary, and for edge cases the level. */
 export function catalogForPrompt(collection: Collection): string {
   return collection.docs.map((doc) => `- ${doc.id} | ${doc.title} | ${doc.summary}${doc.level ? ` | level: ${doc.level}` : ""}`).join("\n");
@@ -438,8 +459,9 @@ function documentsForPrompt(docs: Doc[], empty: string, budget = 60_000): string
   return [...full, ...(short.length > 0 ? [`Not included in full, for length:\n${short.join("\n")}`] : [])].join("\n\n");
 }
 
-/** The edge cases that apply to what an outcome report was built from, at the reported scale. */
+/** The edge cases that apply to what an outcome report was built from, at the reported scale. None when it was built from a proposal. */
 export function outcomeChecklist(collection: Collection, report: Extract<Report, { type: "outcome" }>): Doc[] {
+  if (isReportId(report.doc)) return [];
   const composition = compose(collection, report.doc, report.scale ? { scale: report.scale } : {});
   if (!composition) return [];
   return [...composition.rootEdgeCases, ...composition.included.flatMap((item) => item.edgeCases)];
@@ -456,20 +478,28 @@ export type ReviewPrompt = Omit<ModelRequest, "maxOutputTokens"> & { checklist: 
 /**
  * The prompt for one report. `similar` is the IDs of the documents most like
  * an addition, best first, from full-text search; other types ignore it.
+ * `referenced` holds the earlier proposals the report names by ID.
  */
-export function buildReviewPrompt(report: Report, collection: Collection, similar: string[] = []): ReviewPrompt {
+export function buildReviewPrompt(
+  report: Report,
+  collection: Collection,
+  similar: string[] = [],
+  referenced: ReferencedReports = new Map(),
+): ReviewPrompt {
   const docs = (ids: string[]) => unique(ids).flatMap((id) => collection.byId.get(id) ?? []);
+  const proposals = proposalsFor(report, referenced).map(proposalForPrompt);
 
   if (report.type === "addition") {
     const appliesTo = docs(report.applies_to);
     const similarDocs = docs(similar)
       .filter((doc) => !report.applies_to.includes(doc.id))
       .slice(0, SIMILAR_DOCUMENTS);
+    const named = [documentsForPrompt(appliesTo, ""), ...proposals].filter(Boolean).join("\n\n");
     return {
       system: REVIEW_SYSTEM,
       user: fillTemplate(REVIEW_ADDITION, {
         report: reportForPrompt(report),
-        applies_to_documents: documentsForPrompt(appliesTo, "None."),
+        applies_to_documents: named || "None.",
         similar_documents: documentsForPrompt(similarDocs, "None found."),
         catalog: catalogForPrompt(collection),
       }),
@@ -509,7 +539,9 @@ export function buildReviewPrompt(report: Report, collection: Collection, simila
       checklist:
         checklist.length > 0
           ? checklist.map((doc) => `- ${doc.id} | ${doc.level} | ${doc.title} | ${doc.summary}`).join("\n")
-          : "None: the document it was built from has no edge cases.",
+          : isReportId(report.doc)
+            ? `None: it was built from an earlier proposal that is not published yet, so there is no checklist.\n\n${proposals.join("\n\n") || `The proposal ${report.doc} could not be loaded.`}`
+            : "None: the document it was built from has no edge cases.",
     }),
     schema: z.toJSONSchema(outcomeReviewSchema),
     schemaName: "outcome_review",
@@ -527,8 +559,14 @@ export type ReviewOutcome =
  * Ask the model, check the answer, and ask once more if it does not pass.
  * Throws only when the model call itself fails, so the caller can retry later.
  */
-export async function runReview(model: ReviewModel, report: Report, collection: Collection, similar: string[] = []): Promise<ReviewOutcome> {
-  const prompt = buildReviewPrompt(report, collection, similar);
+export async function runReview(
+  model: ReviewModel,
+  report: Report,
+  collection: Collection,
+  similar: string[] = [],
+  referenced: ReferencedReports = new Map(),
+): Promise<ReviewOutcome> {
+  const prompt = buildReviewPrompt(report, collection, similar, referenced);
   const request: ModelRequest = { ...prompt, maxOutputTokens: MAX_OUTPUT_TOKENS };
   const common = { model: model.id, promptVersion: REVIEW_PROMPT_VERSION };
 

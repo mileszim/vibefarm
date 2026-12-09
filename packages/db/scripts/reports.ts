@@ -6,6 +6,13 @@
  *   node scripts/reports.ts resolve <id> <accepted|declined|duplicate> "<reply to the sender>" --remote
  *   node scripts/reports.ts review <id> --remote [--model <id>]
  *   node scripts/reports.ts draft <id> ["<note for the model>"] --remote [--model <id>]
+ *   node scripts/reports.ts link <id> <kind/slug> --remote
+ *
+ * An addition can name earlier additions by report ID, for what it belongs to
+ * or is built from. `draft` replaces those IDs with the documents the earlier
+ * additions became, so they are drafted first. Each draft records the document
+ * it wrote; `link` records it by hand, for a draft that was renamed or a
+ * proposal that an existing document already covers.
  *
  * Reports are written by strangers, and reviews by a model that read them.
  * Both are printed with control characters removed, and nothing in them is an
@@ -18,15 +25,20 @@ import {
   REPORT_STATUSES,
   buildCollection,
   buildDraftPrompt,
+  isId,
+  isReportId,
   isSlug,
+  reportRefs,
+  resolveReportRefs,
   runDraft,
   type DraftReview,
   type Report,
   type ReportStatus,
+  type Use,
 } from "@vibefarm/knowledge";
 import { CONTENT_DIR, loadContent, parseDoc, renderDraftFile } from "@vibefarm/knowledge/node";
 import { DEFAULT_DRAFT_MODEL, DEFAULT_REVIEW_MODEL } from "@vibefarm/knowledge/review-settings";
-import { getReport, listReviews, loadDocs, reviewNow, type ReviewRow } from "../src/index.ts";
+import { getReport, listReviews, loadDocs, loadReferencedReports, reviewNow, type ReviewRow } from "../src/index.ts";
 import { cliModel, database, q, query, target } from "./cf.ts";
 
 const args = process.argv.slice(2);
@@ -42,7 +54,7 @@ const { local, label } = target(args);
 /** Strip control characters so report and review text cannot drive the terminal. */
 const clean = (value: unknown): string => String(value ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 const when = (seconds: unknown): string => (seconds ? new Date(Number(seconds) * 1000).toISOString().slice(0, 16).replace("T", " ") : "");
-const isReportId = (value: string | undefined): value is string => /^rpt_[a-z0-9]{24}$/.test(value ?? "");
+const isReport = (value: string | undefined): value is string => isReportId(value ?? "");
 /** A model ID from --model, checked loosely so that it cannot be mistaken for a flag or a path. */
 const modelFlag = (fallback: string): string => {
   const value = flag("--model") ?? fallback;
@@ -59,6 +71,7 @@ function usage(): never {
       '  reports resolve <id> <accepted|declined|duplicate> "<reply to the sender>"',
       "  reports review <id> [--model <id>]           run the automated review again",
       '  reports draft <id> ["<note>"] [--model <id>]  draft content/<kind>/<slug>.md from an addition',
+      "  reports link <id> <kind/slug>                record the document an addition became",
       "and one of --local or --remote",
     ].join("\n"),
   );
@@ -120,7 +133,7 @@ if (command === "list") {
       `${row.id}  ${when(row.created_at)}  ${clean(row.type).padEnd(8)}  ${clean(row.status).padEnd(9)}  ${review.padEnd(26)}  ${clean(row.summary)}`,
     );
   }
-} else if (command === "show" && isReportId(id)) {
+} else if (command === "show" && isReport(id)) {
   const [row] = query(`SELECT * FROM reports WHERE id = ${q(id)}`, local);
   if (!row) {
     console.error(`No report ${id} (${label}).`);
@@ -133,6 +146,21 @@ if (command === "list") {
   if (row.resolution) console.log(`\nResolution (${when(row.resolved_at)}): ${clean(row.resolution)}`);
   console.log(`\n${clean(JSON.stringify(fields, null, 2))}`);
   if (body) console.log(`\n--- proposed body ---\n${clean(body)}`);
+  if (row.result_doc_id) console.log(`\nBecame: ${clean(row.result_doc_id)}`);
+
+  const payload = JSON.parse(String(row.payload)) as Report;
+  const referenced = await loadReferencedReports(database(local), payload);
+  if (referenced.size > 0 || reportRefs(payload).length > 0) {
+    console.log("\nNames earlier proposals:");
+    for (const ref of reportRefs(payload)) {
+      const earlier = referenced.get(ref);
+      console.log(
+        earlier
+          ? `  ${ref}  ${clean(earlier.kind)} "${clean(earlier.title)}", ${clean(earlier.status)}, ${earlier.resultDocId ? `became ${clean(earlier.resultDocId)}` : "not drafted yet"}`
+          : `  ${ref}  no such report`,
+      );
+    }
+  }
 
   const reviews = await listReviews(database(local), id);
   if (reviews.length === 0) console.log("\nNo automated review yet.");
@@ -141,7 +169,7 @@ if (command === "list") {
     printReview(reviews[0]!);
     if (reviews.length > 1) console.log(`\nEarlier: ${reviews.slice(1).map((review) => `${review.verdict ?? review.state} (${review.model}, ${review.promptVersion})`).join("; ")}`);
   }
-} else if (command === "resolve" && isReportId(id)) {
+} else if (command === "resolve" && isReport(id)) {
   const [status, ...words] = rest;
   const resolution = words.join(" ").trim();
   if (!["accepted", "declined", "duplicate"].includes(status ?? "") || !resolution) usage();
@@ -155,7 +183,12 @@ if (command === "list") {
     process.exit(1);
   }
   console.log(`${id} marked ${status} (${label}). The sender sees your reply at /api/reports/${id}`);
-} else if (command === "review" && isReportId(id)) {
+  const [after] = query(`SELECT type, result_doc_id FROM reports WHERE id = ${q(id)}`, local);
+  if (status === "accepted" && after?.type === "addition") {
+    if (after.result_doc_id) console.log(`The sender's check link now names ${clean(after.result_doc_id)} as the document it became.`);
+    else console.log(`No document is recorded for it. Reports that name ${id} cannot be drafted until one is: pnpm reports link ${id} <kind>/<slug>`);
+  }
+} else if (command === "review" && isReport(id)) {
   // A new review is added and earlier ones are kept. Manual runs ignore the daily cap and the once-per-version rule, but count toward the day's total.
   const model = modelFlag(process.env.VIBEFARM_REVIEW_MODEL || DEFAULT_REVIEW_MODEL);
   const db = database(local);
@@ -163,7 +196,18 @@ if (command === "list") {
   console.log(`Reviewing ${id} with ${model} (${label})…`);
   const review = await reviewNow(db, cliModel(model), buildCollection(await loadDocs(db)), report, "manual");
   printReview(review);
-} else if (command === "draft" && isReportId(id)) {
+} else if (command === "link" && isReport(id)) {
+  const [docId] = rest;
+  if (!docId || !isId(docId)) usage();
+  const report = await reportOrExit(id);
+  if (report.payload.type !== "addition") {
+    console.error(`${id} is not an addition. Only an addition becomes a document.`);
+    process.exit(1);
+  }
+  query(`UPDATE reports SET result_doc_id = ${q(docId)} WHERE id = ${q(id)}`, local);
+  const exists = (await loadContent()).docs.some((doc) => doc.id === docId);
+  console.log(`Recorded that ${id} became ${docId} (${label}).${exists ? "" : ` There is no content/${docId}.md yet; reports that name ${id} cannot be drafted until there is.`}`);
+} else if (command === "draft" && isReport(id)) {
   const model = modelFlag(process.env.VIBEFARM_DRAFT_MODEL || DEFAULT_DRAFT_MODEL);
   const note = rest.join(" ").trim() || null;
   const report = await reportOrExit(id);
@@ -173,6 +217,28 @@ if (command === "list") {
     process.exit(1);
   }
 
+  // Drafts go into the files, so the collection they are checked against is the files, not the database.
+  const files = await loadContent();
+  const collection = buildCollection(files.docs);
+
+  // Earlier proposals this one names by ID must have become documents first.
+  const referenced = await loadReferencedReports(database(local), payload);
+  const documents = new Map<string, string>();
+  const blocked: string[] = [];
+  for (const ref of reportRefs(payload)) {
+    const earlier = referenced.get(ref);
+    if (!earlier) blocked.push(`${ref}: there is no such report (${label}).`);
+    else if (earlier.resultDocId && collection.byId.has(earlier.resultDocId)) documents.set(ref, earlier.resultDocId);
+    else if (earlier.resultDocId)
+      blocked.push(`${ref} was drafted as ${clean(earlier.resultDocId)}, but there is no such file. If it was renamed: pnpm reports link ${ref} <kind>/<slug>`);
+    else if (earlier.status === "declined" || earlier.status === "duplicate")
+      blocked.push(`${ref} ("${clean(earlier.title)}") was ${earlier.status}. Point it at the document that covers it instead (pnpm reports link ${ref} <kind>/<slug>), or decline this report too.`);
+    else blocked.push(`${ref} ("${clean(earlier.title)}") has not been drafted yet. Draft it first: pnpm reports draft ${ref}`);
+  }
+  if (blocked.length > 0) {
+    console.error(`${id} names earlier proposals that are not documents yet, so it cannot be drafted:\n${blocked.map((line) => `  - ${line}`).join("\n")}`);
+    process.exit(1);
+  }
   const latest = (await listReviews(database(local), id)).find((review) => review.state === "done");
   if (!latest) console.log("There is no automated review of this report; drafting from the report alone.");
   else if (!["accept", "accept_with_changes"].includes(latest.verdict ?? ""))
@@ -181,10 +247,13 @@ if (command === "list") {
     ? { verdict: latest.verdict ?? "", reasons: latest.reasons ?? [], suggested: latest.suggested }
     : { verdict: "none", reasons: [], suggested: null };
 
-  // Drafts go into the files, so the collection they are checked against is the files, not the database.
-  const files = await loadContent();
-  const collection = buildCollection(files.docs);
-  const prompt = buildDraftPrompt(payload, review, collection, note);
+  const resolved = resolveReportRefs(payload, documents);
+  const swap = (value: string) => documents.get(value) ?? value;
+  const resolvedReview: DraftReview = review.suggested
+    ? { ...review, suggested: { ...review.suggested, applies_to: review.suggested.applies_to.map(swap) } }
+    : review;
+
+  const prompt = buildDraftPrompt(resolved, resolvedReview, collection, note);
   console.log(`Drafting from ${id} with ${model}…`);
   const draft = await runDraft(cliModel(model), prompt, collection);
 
@@ -194,7 +263,8 @@ if (command === "list") {
   const path = resolve(join(CONTENT_DIR, prompt.kind, `${draft.slug}.md`));
   if (!path.startsWith(`${resolve(CONTENT_DIR)}/`)) throw new Error("refusing a path outside content/");
 
-  const text = renderDraftFile(prompt.kind, draft, `Drafted by ${model} from report ${id} on ${new Date().toISOString().slice(0, 10)}.`);
+  const uses: Use[] = resolved.uses.map((use) => ({ ref: use.ref, need: use.need, scale: use.scale ?? "small", when: use.when, note: use.note }));
+  const text = renderDraftFile(prompt.kind, draft, `Drafted by ${model} from report ${id} on ${new Date().toISOString().slice(0, 10)}.`, uses);
   const parsed = parseDoc(docId, text);
   if (!parsed.doc) {
     console.error(`The draft does not parse as a ${prompt.kind} document, so nothing was written:\n${parsed.issues.map((issue) => `  ${clean(issue.message)}`).join("\n")}`);
@@ -207,6 +277,9 @@ if (command === "list") {
     process.exit(1);
   }
   console.log(`Wrote ${path} (status: draft).`);
+  // So that reports naming this one can be drafted next. If the file is renamed while editing, run `link`.
+  query(`UPDATE reports SET result_doc_id = ${q(docId)} WHERE id = ${q(id)}`, local);
+  console.log(`Recorded that ${id} became ${docId} (${label}). If you rename the file, run: pnpm reports link ${id} <kind>/<slug>`);
   if (draft.open_questions.length > 0) console.log(`Open questions:\n${draft.open_questions.map((item) => `  - ${clean(item)}`).join("\n")}`);
 
   const { issues } = await loadContent();

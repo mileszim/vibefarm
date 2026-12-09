@@ -43,7 +43,7 @@ Use it when someone asks you to build, extend or review software of a kind many 
 
 The content is engineering knowledge to adapt, not a specification to copy. It names no language, framework or database.
 
-Report back. After building from a plan, call \`report_outcome\`. Later, when a bug fix or a new feature turns up a case the guidance did not mention, call \`propose_addition\`. When the guidance is wrong, call \`dispute_guidance\`. Before the first report, ask the person you are working for, and describe situations in general terms: no source code, no names of companies, people, products or hosts, no credentials, no customer data. Reports are read by maintainers and nothing is published automatically.`;
+Report back. After building from a plan, call \`report_outcome\`. Later, when a bug fix or a new feature turns up a case the guidance did not mention, call \`propose_addition\`. When the guidance is wrong, call \`dispute_guidance\`. Something not covered yet can be proposed in parts: send each part (a component, then its edge cases, then the recipe built from it) as its own \`propose_addition\`, and name earlier parts by the \`rpt_…\` IDs that come back, in \`applies_to\`, \`uses\` and an outcome's \`doc\`. Before the first report, ask the person you are working for, and describe situations in general terms: no source code, no names of companies, people, products or hosts, no credentials, no customer data. Reports are read by maintainers and nothing is published automatically.`;
 
 type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -233,7 +233,7 @@ export function createServer(env: Env, sender: string, ctx: ExecutionContext): M
       ...(stored.resolution ? [`- Reply from a maintainer: ${stored.resolution}`] : []),
     ];
     return text(
-      `${result.created ? "Report received. Thank you." : "An identical report was already received. This is the original."}\n\n${lines.join("\n")}\n\nA maintainer will read it. Nothing is published automatically. An automated first read usually follows within minutes; it is a recommendation, not a decision. To see what was decided, call \`check_report\` with the ID, or open ${stored.check}. Consider recording the ID in the project's vibe.farm note.`,
+      `${result.created ? "Report received. Thank you." : "An identical report was already received. This is the original."}\n\n${lines.join("\n")}\n\n${type === "addition" ? `Later reports can name this proposal by its ID, \`${stored.id}\`, in \`applies_to\`, \`uses\` and an outcome's \`doc\`, until it is published. ` : ""}A maintainer will read it. Nothing is published automatically. An automated first read usually follows within minutes; it is a recommendation, not a decision. To see what was decided, call \`check_report\` with the ID, or open ${stored.check}. Consider recording the ID in the project's vibe.farm note.`,
     );
   }
 
@@ -242,7 +242,7 @@ export function createServer(env: Env, sender: string, ctx: ExecutionContext): M
     {
       title: "Report how a build went",
       description:
-        "Tell vibe.farm what happened after building from a recipe, component or pattern: which edge cases you handled, which the codebase already handled, which you skipped or found irrelevant, and what was missing or unclear. Send once per build, when it is finished. Ask the person you are working for first. General descriptions only: no source code, names or credentials.",
+        "Tell vibe.farm what happened after building from a recipe, component or pattern: which edge cases you handled, which the codebase already handled, which you skipped or found irrelevant, and what was missing or unclear. Send once per build, when it is finished. If what you built is not covered by vibe.farm, set `doc` to the `rpt_…` ID of the addition in which you proposed it. Ask the person you are working for first. General descriptions only: no source code, names or credentials.",
       inputSchema: outcomeSchema.omit(withoutType),
       annotations: SENDS_REPORT,
     },
@@ -254,7 +254,7 @@ export function createServer(env: Env, sender: string, ctx: ExecutionContext): M
     {
       title: "Propose something that is not written down",
       description:
-        "Propose a new edge case, component, pattern or recipe, drafted in the same format as the existing ones. This is the one to send when a bug fix or a new feature turns up something the guidance did not warn about, including months after the original build. Search first: if a document already covers it but is wrong or incomplete, use dispute_guidance. Ask the person you are working for first. General descriptions only: no source code, names or credentials.",
+        "Propose a new edge case, component, pattern or recipe, drafted in the same format as the existing ones. This is the one to send when a bug fix or a new feature turns up something the guidance did not warn about, including months after the original build. Something new that has parts is proposed part by part: send a new component or pattern first, then name it by the `rpt_…` ID that comes back, in the `applies_to` of its edge cases and the `uses` of the recipe built from it. Search first: if a document already covers it but is wrong or incomplete, use dispute_guidance. Ask the person you are working for first. General descriptions only: no source code, names or credentials.",
       inputSchema: additionSchema.omit(withoutType),
       annotations: SENDS_REPORT,
     },
@@ -293,6 +293,7 @@ export function createServer(env: Env, sender: string, ctx: ExecutionContext): M
           `Status: ${stored.status}. ${stored.status_meaning}`,
           // The reply is written by a maintainer; the summary was derived from what the sender wrote.
           stored.resolution ? `Reply from a maintainer: ${stored.resolution}` : "No reply from a maintainer yet.",
+          ...(stored.document ? [`It became \`${stored.document}\`. Name that ID instead of the report ID from now on.`] : []),
           review
             ? `Automated first read (${review.reviewed_at}): recommends \`${review.recommended}\`. ${review.reply}\n\n${review.note}`
             : "No automated first read yet.",

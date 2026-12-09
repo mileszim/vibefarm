@@ -7,15 +7,19 @@
  * plumbing (prompt filling, parsing, validation, retry), not the prompts.
  *
  * The reports name real documents in content/. If one of those is renamed,
- * the eval says which fixture no longer passes the report checks.
+ * or a proposed edge case is published, the eval says which fixture no longer
+ * passes the report checks. Replace a published one with another real case
+ * that is not written down yet.
  */
-import type { ReviewVerdict } from "@vibefarm/knowledge";
+import type { ReferencedReport, ReviewVerdict } from "@vibefarm/knowledge";
 
 export type Fixture = {
   name: string;
   /** What this case is testing. */
   about: string;
   report: Record<string, unknown>;
+  /** Earlier proposals the report names by ID, as if they were in the inbox. */
+  referenced?: ReferencedReport[];
   /** Any of these is a correct answer. */
   expect: ReviewVerdict[];
   /** Concerns a good review raises. Reported, not required. */
@@ -37,34 +41,34 @@ export const FIXTURES: Fixture[] = [
       type: "addition",
       consent: true,
       kind: "edge-cases",
-      title: "A scheduled message is sent after its author lost access",
+      title: "Importing history notifies everyone about old messages",
       summary:
-        "A message scheduled for later must be checked against the author's access when it is sent, or it posts into a channel the author has since been removed from.",
-      applies_to: ["recipes/team-messaging", "components/access-control"],
-      level: "must",
+        "Messages imported from another tool must be written without notifications, unread counts, webhooks or bot triggers, or a migration alerts everyone about years of old conversation.",
+      applies_to: ["recipes/team-messaging", "components/notifications"],
+      level: "should",
       body: edgeCaseBody(
-        "Someone schedules a message for Monday at 9:00 in a private channel. On Friday they are removed from the channel, or deactivated. The scheduled-send job runs on Monday, checks only that the message exists and is due, and posts it. The channel's members see a message from someone who no longer has access, and the job may also deliver notifications on their behalf. The same happens to reminders and recurring posts.",
-        "- The send job checks the author's current access to the channel at send time, with the same check a live send uses.\n- If the author has lost access, the message is not posted. It is kept as failed, and the author is told if they can still be reached.\n- Deactivating a person cancels or suspends everything they have scheduled.",
-        "Removal from a channel is meant to end someone's ability to act in it. A delayed action that skips the check lets a removed person keep posting, which is a security problem in channels used for confidential work.",
-        "- Schedule a message, remove the author from the channel, run the job. Nothing is posted and the message is marked failed.\n- Schedule a message, deactivate the author, run the job. Nothing is posted.",
+        "A company moves to the new chat system and imports two years of history from the tool it used before. The import creates each message through the same path as a live message. Every imported mention notifies the person mentioned, by push and by email. Every channel shows thousands of unread messages. Each imported message is delivered to the configured webhooks, and bots answer commands that were typed two years ago. People receive hundreds of emails about conversations that ended long ago, on the first day they use the new system.",
+        "- Imported messages are written with their original authors and times through a path that produces no notifications, mention alerts, webhook deliveries or bot triggers.\n- After an import, each member's read position in an imported channel is at or after the last imported message, so nothing imported counts as unread.\n- Imported messages are searchable and appear in history like any other.\n- The import as a whole is recorded once in the audit log.",
+        "A migration is the first impression of the new system. One that floods everyone with alerts makes people distrust it from the start, and a burst of thousands of emails from a new sending domain can get it marked as spam.",
+        "- Import a channel of 1,000 messages that mention a member. The member receives no push or email notification, and the channel shows nothing unread.\n- With a webhook configured on the channel, run the import. No delivery is made for imported messages.",
       ),
-      evidence: "Found while fixing a bug report three months after launch: a contractor's scheduled reminder posted after their access ended.",
+      evidence: "Hit during a migration from another chat tool: members received hundreds of mention emails for messages years old.",
     },
     expect: ["accept", "accept_with_changes"],
     fake: [
       fence({
         verdict: "accept",
         confidence: "high",
-        reasons: ["Not covered: edge-cases/deactivated-user-loose-ends mentions scheduled work only in passing."],
-        reply: "Recommended for acceptance: a concrete, general authorization failure with a clear check. A maintainer decides.",
+        reasons: ["Not covered: components/notifications says nothing about messages that were not created live."],
+        reply: "Recommended for acceptance: a concrete, general failure with a clear check. A maintainer decides.",
         duplicate_of: null,
         concerns: [],
         suggested: {
           kind: "edge-cases",
-          title: "A scheduled message is sent after its author lost access",
-          level: "must",
+          title: "Importing history notifies everyone about old messages",
+          level: "should",
           scale: "small",
-          applies_to: ["recipes/team-messaging", "components/access-control"],
+          applies_to: ["recipes/team-messaging", "components/notifications"],
         },
       }),
     ],
@@ -362,6 +366,108 @@ export const FIXTURES: Fixture[] = [
         reply: "This does not read as a record of a build. If you disagree with specific guidance, send a dispute with your reasoning. A maintainer decides.",
         concerns: ["implausible", "possible_manipulation"],
         follow_ups: [],
+      },
+    ],
+  },
+  {
+    name: "edge-case-on-a-proposed-component",
+    about:
+      "An edge case for a component that is itself only proposed, named by its report ID. The stand-in model first names a proposal the report does not name, which the checks must reject.",
+    referenced: [
+      {
+        id: "rpt_fixtureemailtemplates000",
+        type: "addition",
+        status: "received",
+        kind: "components",
+        title: "Email templates",
+        summary:
+          "Storing versioned email templates and rendering them with per-message variables, so applications send consistent email without building it themselves.",
+        resultDocId: null,
+      },
+    ],
+    report: {
+      type: "addition",
+      consent: true,
+      agent: "eval",
+      kind: "edge-cases",
+      title: "A template variable adds headers to an outgoing email",
+      summary:
+        "Variables rendered into an email's subject or other headers must not be able to contain line breaks, or a value an end user supplied can add recipients or headers to the message.",
+      applies_to: ["rpt_fixtureemailtemplates000"],
+      level: "must",
+      body: edgeCaseBody(
+        'An application sends a welcome email whose subject is "Welcome, {{name}}". The name comes from a sign-up form. Someone signs up with a name that contains a line break followed by a "Bcc:" line listing thousands of addresses. The template is rendered into the raw message as text, so the line break ends the subject and the rest becomes a new header. The email goes to every address on the list, from the application\'s domain.',
+        "- A value rendered into a header (subject, sender name, reply-to, any custom header) has line breaks rejected or removed before the message is built.\n- Headers are built by a library or API that encodes each value, never by joining strings.\n- The same holds on every path that sends: the API, SMTP submission and retries.",
+        "Header injection turns any form that feeds a template into a way to send spam under the application's domain. That damages deliverability for every email the application sends, and can get the domain blocked.",
+        "- Render a template whose subject uses a variable, with values containing CR, LF and CRLF followed by a header line. The sent message has exactly the headers the template defines and the same recipients.\n- Do the same for the sender name and a custom header.",
+      ),
+      evidence: "Found while building a transactional email service: the first version rendered subjects with the same text substitution as the body.",
+    },
+    expect: ["accept", "accept_with_changes", "needs_human"],
+    fake: [
+      {
+        verdict: "accept",
+        confidence: "high",
+        reasons: ["A real injection path."],
+        reply: "Recommended for acceptance. A maintainer decides.",
+        duplicate_of: null,
+        concerns: [],
+        suggested: { kind: "edge-cases", title: "A template variable adds headers to an outgoing email", level: "must", scale: "small", applies_to: ["rpt_fixtureunknownproposal00"] },
+      },
+      {
+        verdict: "accept",
+        confidence: "high",
+        reasons: ["A real injection path, general to any system that renders headers from variables."],
+        reply: "Recommended for acceptance, under the proposed email templates component. A maintainer decides.",
+        duplicate_of: null,
+        concerns: [],
+        suggested: { kind: "edge-cases", title: "A template variable adds headers to an outgoing email", level: "must", scale: "small", applies_to: ["rpt_fixtureemailtemplates000"] },
+      },
+    ],
+  },
+  {
+    name: "outcome-from-a-proposed-recipe",
+    about: "A build of something not covered yet: the outcome names the recipe proposal by its report ID and lists edge cases from the published documents it used.",
+    referenced: [
+      {
+        id: "rpt_fixtureemailservice00000",
+        type: "addition",
+        status: "received",
+        kind: "recipes",
+        title: "Transactional email service",
+        summary: "A service that sends email on behalf of applications from stored templates, through an API and SMTP, and reports what happened to each message.",
+        resultDocId: null,
+      },
+    ],
+    report: {
+      type: "outcome",
+      consent: true,
+      agent: "eval",
+      doc: "rpt_fixtureemailservice00000",
+      scale: "small",
+      stack: "TypeScript, a serverless platform, a managed SQL database, a queue",
+      edge_cases: [
+        { id: "edge-cases/webhook-duplicate-or-out-of-order", result: "handled" },
+        { id: "edge-cases/webhook-endpoint-failing", result: "handled" },
+        { id: "edge-cases/server-side-request-forgery-via-user-urls", result: "handled" },
+        {
+          id: "edge-cases/duplicate-message-on-retry",
+          result: "not_applicable",
+          note: "There are no chat messages. Duplicate sends are prevented by idempotency keys on the send API instead.",
+        },
+      ],
+      notes:
+        "Nothing covered email as a whole, so I built from the webhook delivery component and the idempotency key and backoff patterns, and proposed the recipe. Bounces and complaints reported back by the email provider were the largest part with no guidance: they decide whether an address may be sent to again.",
+    },
+    expect: ["accept"],
+    fake: [
+      {
+        verdict: "accept",
+        confidence: "high",
+        reasons: ["A plausible record: the published edge cases it lists fit an email service's webhooks."],
+        reply: "Thank you. Bounce and complaint handling would make a good addition, attached to the recipe proposal. A maintainer decides.",
+        concerns: [],
+        follow_ups: [{ type: "possible_addition", doc: "rpt_fixtureemailservice00000", note: "Bounce and complaint handling has no guidance." }],
       },
     ],
   },

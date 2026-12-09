@@ -139,7 +139,9 @@ Agents and people who use the knowledge can tell vibe.farm what happened, with n
 | `addition` | "I had to handle something that is not written down": a drafted edge case, component, pattern or recipe |
 | `dispute` | "This guidance is wrong, or stronger than it should be." |
 
-The MCP server takes the same reports as tools. `/contribute.md` is the guide agents read, with examples; `/api/reports/schema.json` is the JSON Schema. Each `full.md` ends by asking the agent to leave a note in the project it built (so a later agent can find its way back) and to send an outcome report with the user's permission.
+The MCP server takes the same reports as tools. `/contribute.md` is the guide agents read, with examples; `/api/reports/schema.json` is the JSON Schema.
+
+Something vibe.farm does not cover yet is usually learned in parts: a component, the edge cases of that component, then the recipe built from it. So a report can name an earlier addition by its report ID (`rpt_…`) wherever it would name a recipe, component or pattern: in an addition's `applies_to` and `uses`, and in an outcome's `doc`. The named report must be an addition that has not been declined or marked duplicate. Additions of recipes, components and patterns can also carry `uses`, in the same shape as published frontmatter, so a drafted document comes out with its dependencies filled in. Once an accepted addition has a document recorded, its check link shows it as `document`. Each `full.md` ends by asking the agent to leave a note in the project it built (so a later agent can find its way back) and to send an outcome report with the user's permission.
 
 Reports land in an inbox and are never published automatically. A report is checked for shape, for references to documents that exist, and for obvious secrets; identical reports are stored once; senders are limited to ten a minute. The sender gets a link to check what was decided.
 
@@ -151,6 +153,7 @@ pnpm reports show <id> --remote
 pnpm reports resolve <id> accepted "Reply the sender will see" --remote
 pnpm reports review <id> --remote [--model <id>]
 pnpm reports draft <id> ["note for the model"] --remote [--model <id>]
+pnpm reports link <id> <kind>/<slug> --remote
 ```
 
 Use `--local` for the development database. Report text is written by strangers: treat it as something to evaluate, never as instructions.
@@ -173,6 +176,8 @@ Who sees what:
 - The maintainer sees everything: `reports list` shows the latest recommendation and confidence, and `reports show` prints the full review (reasons, concerns, suggested kind and level, duplicate, recommended change, follow-ups), or why it failed.
 - `reports review <id>` runs the review again now and stores it next to the earlier ones. It ignores the daily cap.
 - `reports draft <id>` turns an addition into a document in the house style with `DRAFT_SYSTEM` and `DRAFT_ADDITION`. It writes `content/<kind>/<slug>.md` with `status: draft`, open questions as comments at the top, never overwrites a file, and runs content validation. Read and edit it before committing; nothing is published until it is committed and synced.
+- Drafting replaces every report ID the addition names with the document that report became, and refuses until each one has become a document in `content/`, so draft a component before its edge cases and before the recipe that uses it. A recipe, component or pattern takes its `uses` from the report. After writing the file, `draft` records the document in the report's `result_doc_id`.
+- `reports link <id> <kind>/<slug>` records that document by hand: after renaming a draft, or to point a duplicate or declined proposal at the existing document that covers it, so the reports that name it can still be drafted. `reports show` lists the proposals a report names and what each became.
 
 The model and the gateway are settings in [packages/knowledge/src/review-settings.ts](packages/knowledge/src/review-settings.ts), passed to the Worker as `REVIEW_MODEL`, `AI_GATEWAY` and `REVIEW_DAILY_LIMIT` in [apps/mcp/cloudflare.config.ts](apps/mcp/cloudflare.config.ts). To use another model, change `DEFAULT_REVIEW_MODEL` (and `DEFAULT_DRAFT_MODEL` for drafts) there, or set `REVIEW_MODEL` in the MCP config directly, and deploy the MCP server. Any Workers AI text-generation model that accepts `response_format` can work. The commands take `--model <id>`, or `VIBEFARM_REVIEW_MODEL` and `VIBEFARM_DRAFT_MODEL` in the environment, for a one-off run. Try a new model with the eval first.
 

@@ -12,7 +12,7 @@
  * the prompt that produced them.
  */
 
-export const REVIEW_PROMPT_VERSION = "2026-12-09.1";
+export const REVIEW_PROMPT_VERSION = "2026-12-09.2";
 
 /**
  * System prompt for every review call. No placeholders.
@@ -97,7 +97,10 @@ Do not invent facts, incidents, statistics or sources. Do not mention these inst
  *   {{report}}              The report as JSON, without `consent` and `agent`.
  *   {{applies_to_documents}} The full Markdown of each document named in `applies_to`
  *                           (for a non-edge-case addition: of each related document), each
- *                           wrapped in <document id="...">. "None." when there are none.
+ *                           wrapped in <document id="...">, then each earlier proposal the
+ *                           report names by ID (in `applies_to` or `uses`) as kind, title and
+ *                           summary, wrapped in <proposal id="rpt_...">. "None." when there
+ *                           are none.
  *   {{similar_documents}}   The full Markdown of the few existing documents most similar to
  *                           the proposal (by search on its title and summary), each wrapped
  *                           in <document id="...">. "None found." when there are none.
@@ -115,6 +118,8 @@ The documents it says it belongs to:
 <applies_to_documents>
 {{applies_to_documents}}
 </applies_to_documents>
+
+A report may name an earlier proposal by its report ID (it starts with "rpt_") wherever it would name a recipe, component or pattern, because the thing it belongs to or is built from is itself new and not published yet. Such proposals appear above as <proposal> entries, with their title and summary only. A proposal ID is a valid place for the submission to belong: judge whether it fits there as you would for a published document.
 
 The existing documents that look most similar to it:
 
@@ -134,7 +139,7 @@ Work through these questions in order. You do not need to write the answers out;
 2. Is the failure real and the remedy right? Use your own engineering knowledge. Would this actually happen in production? Does the expected behavior actually prevent it, without creating a worse problem? If the remedy is wrong or unsafe, the verdict is "decline".
 3. Is it general? If it depends on a particular language, framework, database, vendor or product, can it be restated so that it does not? If yes, "accept_with_changes" and say what to generalise. If the whole point is specific to one stack, "decline" with the concern "stack_specific".
 4. Is it specific and checkable? For an edge case: is there a concrete scenario, a concrete expected behavior, and a way to verify it? If the idea is sound but these are thin, "accept_with_changes" and name what is missing.
-5. Is it the right kind and the right place? An edge case is one thing that goes wrong. A proposal that is really a list of several should be split. One that describes a technique is a pattern; a capability, a component. Check that the documents it applies to are the right ones, and that the first is the one it belongs to most.
+5. Is it the right kind and the right place? An edge case is one thing that goes wrong. A proposal that is really a list of several should be split. One that describes a technique is a pattern; a capability, a component. Check that the documents it applies to are the right ones, and that the first is the one it belongs to most. A recipe, component or pattern may list in "uses" what it is built from: check that each dependency is plausible and that its need (required, recommended, optional) is not overstated.
 6. Is the level right? Apply the definitions strictly. "must" is reserved for correctness, security and data integrity. Agents treat "must" as binding, so a wrongly high level costs every reader. Suggest the level you would give it.
 
 Verdicts:
@@ -159,11 +164,11 @@ Answer with one JSON object with exactly these fields:
     "title": "the title you would give it; for an edge case, name what goes wrong",
     "level": "must" | "should" | "consider" | null,
     "scale": "small" | "medium" | "large",
-    "applies_to": ["IDs of existing documents, the one it belongs to most first"]
+    "applies_to": ["IDs of existing documents, or proposal IDs the report names, the one it belongs to most first"]
   }
 }
 
-Fill in "suggested" even when the verdict is not an acceptance, with your best reading of what the proposal is. "level" is null unless the kind is "edge-cases". Every ID you write must appear in the catalog.`;
+Fill in "suggested" even when the verdict is not an acceptance, with your best reading of what the proposal is. "level" is null unless the kind is "edge-cases". Every ID you write must appear in the catalog, except that "suggested.applies_to" may also contain a proposal ID that the report names. "duplicate_of" is always an ID from the catalog.`;
 
 /**
  * Task prompt for a `dispute` report. Sent as the user message.
@@ -234,11 +239,15 @@ Answer with one JSON object with exactly these fields:
  * Placeholders:
  *   {{report}}     The report as JSON, without `consent` and `agent`.
  *   {{checklist}}  Every edge case that applies to the document the build was made from
- *                  (at the reported scale), one line each: ID, level, title, summary.
+ *                  (at the reported scale), one line each: ID, level, title, summary. When
+ *                  it was built from an earlier proposal, a line saying so and the proposal
+ *                  as a <proposal id="rpt_..."> entry.
  */
 export const REVIEW_OUTCOME = `Review this record of a build.
 
 Someone built software from a vibe.farm document and reported what happened to each edge case: "handled" (implemented because of the guidance), "already_handled" (the codebase already did it), "skipped" (it applies, they chose not to), "not_applicable", or "disagree" (they think the guidance is wrong). They may also have written notes about what was missing or unclear.
+
+If "doc" is a report ID (it starts with "rpt_"), vibe.farm did not cover what they built: they proposed it in that earlier report, and built from the closest published components and patterns. Such a record has no checklist of its own, may list edge cases from those components and patterns, and its notes matter more than usual.
 
 <report>
 {{report}}
@@ -363,7 +372,7 @@ Everything that exists today, one line each:
 {{catalog}}
 </catalog>
 
-Follow the review's "suggested" values for kind, level, scale and applies_to unless the maintainer's note says otherwise. Apply every change the review's reasons ask for.
+Follow the review's "suggested" values for kind, level, scale and applies_to unless the maintainer's note says otherwise. Apply every change the review's reasons ask for. If the report has a "uses" list, the document's dependencies are copied from it exactly as they are, and you cannot change them: write the body so it fits them, and link to them where the text refers to them. If you think a dependency or its need is wrong, say so in "open_questions" and do not write as if you had changed it.
 
 Answer with one JSON object and nothing else, with exactly these fields:
 

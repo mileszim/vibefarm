@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Collection } from "./compose.ts";
 import { headings } from "./markdown.ts";
-import { KINDS, LEVELS, SCALES, isId } from "./schema.ts";
+import { ALLOWED_USES, KINDS, KIND_INFO, LEVELS, NEEDS, SCALES, isId, type Kind } from "./schema.ts";
 
 /**
  * Reports: how agents and people tell vibe.farm what happened when they used
@@ -13,6 +13,14 @@ import { KINDS, LEVELS, SCALES, isId } from "./schema.ts";
  *
  * A report is a submission to an inbox. Nothing in it is published until a
  * maintainer turns it into a change to the content.
+ *
+ * Something new is usually learned in parts: a component, then the edge cases
+ * of that component, then the recipe built from it. So wherever a report names
+ * a recipe, component or pattern, it may instead name an earlier addition that
+ * proposes one, by its report ID: in an addition's `applies_to` and `uses`, and
+ * in an outcome's `doc`. Drafting resolves those IDs to the documents the
+ * proposals became, which is why a proposal is drafted before anything that
+ * names it.
  */
 
 export const REPORT_TYPES = ["outcome", "addition", "dispute"] as const;
@@ -43,7 +51,18 @@ export const EDGE_CASE_RESULT_INFO: Record<EdgeCaseResult, string> = {
 /** The largest request body the endpoint accepts, in bytes. */
 export const REPORT_MAX_BYTES = 64 * 1024;
 
+/** `rpt_` plus 24 random characters. Unguessable, so a report's ID doubles as the private link to its status. */
+const REPORT_ID = /^rpt_[a-z0-9]{24}$/;
+export const isReportId = (value: string): boolean => REPORT_ID.test(value);
+
 const id = z.string().refine(isId, "must look like <kind>/<slug>, e.g. edge-cases/unread-state-drift");
+/** A document, or an earlier addition that proposes one and has not been published yet. */
+const ref = z
+  .string()
+  .refine(
+    (value) => isId(value) || isReportId(value),
+    'must be a document ID such as "components/notifications", or the "rpt_…" ID of an addition you sent earlier',
+  );
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 const common = {
@@ -56,7 +75,9 @@ const common = {
 export const outcomeSchema = z.strictObject({
   type: z.literal("outcome"),
   ...common,
-  doc: id.describe('The recipe, component or pattern you built from, e.g. "recipes/team-messaging".'),
+  doc: ref.describe(
+    'The recipe, component or pattern you built from, e.g. "recipes/team-messaging". If what you built is not here yet, the "rpt_…" ID of the addition in which you proposed it.',
+  ),
   scale: z.enum(SCALES).optional().describe("The size of deployment you built for."),
   stack: text(200).optional().describe('Languages, frameworks and databases in general terms, e.g. "TypeScript, PostgreSQL, one server".'),
   edge_cases: z
@@ -84,10 +105,29 @@ export const additionSchema = z.strictObject({
   title: text(90).describe("For an edge case, name what goes wrong."),
   summary: z.string().trim().min(20).max(300).describe("One or two sentences: what goes wrong and what should happen instead."),
   applies_to: z
-    .array(id)
+    .array(ref)
     .max(10)
     .default([])
-    .describe("For an edge case: the documents it belongs to, owner first (required). For other kinds: related documents."),
+    .describe(
+      'For an edge case: the documents it belongs to, owner first (required). For other kinds: related documents. An entry may be the "rpt_…" ID of an addition you sent earlier that is not published yet, such as the new component this edge case belongs to.',
+    ),
+  uses: z
+    .array(
+      z.strictObject({
+        ref: ref.describe('A component or pattern, or the "rpt_…" ID of an addition you sent earlier that proposes one.'),
+        need: z
+          .enum(NEEDS)
+          .describe("required: it does not work without it. recommended: most real deployments want it. optional: only when `when` holds."),
+        scale: z.enum(SCALES).optional().describe("The smallest deployment at which this dependency starts to matter. Defaults to small."),
+        when: text(200).optional().describe("The condition under which it is needed, for an optional dependency."),
+        note: text(600).optional().describe("What is particular about how this document uses it."),
+      }),
+    )
+    .max(30)
+    .default([])
+    .describe(
+      "Recipes, components and patterns only: what it is built from, as in the `uses` list of existing documents. A recipe uses components and patterns, a component uses components and patterns, a pattern uses patterns.",
+    ),
   level: z
     .enum(LEVELS)
     .optional()
@@ -152,11 +192,54 @@ function strings(value: unknown, path = ""): [string, string][] {
   return [];
 }
 
+export type Addition = Extract<Report, { type: "addition" }>;
+
+/**
+ * An earlier report that another report names by its ID: as much of it as the
+ * checks, the reviewer and drafting need.
+ */
+export type ReferencedReport = {
+  id: string;
+  type: ReportType;
+  status: ReportStatus;
+  /** Additions only: what it proposes. */
+  kind: Kind | null;
+  title: string | null;
+  summary: string | null;
+  /** The document the addition became, recorded when it was drafted. */
+  resultDocId: string | null;
+};
+
+/** Earlier reports by ID. Whoever checks a report loads the ones that `reportRefs` lists. */
+export type ReferencedReports = ReadonlyMap<string, ReferencedReport>;
+
+/** Every report ID a report names in place of a document, each once, in order of appearance. */
+export function reportRefs(report: Report): string[] {
+  const values =
+    report.type === "outcome" ? [report.doc] : report.type === "addition" ? [...report.applies_to, ...report.uses.map((use) => use.ref)] : [];
+  return [...new Set(values.filter(isReportId))];
+}
+
+/** An addition with every report ID it names replaced by the document that report became. IDs not in `documents` are left as they are. */
+export function resolveReportRefs(report: Addition, documents: ReadonlyMap<string, string>): Addition {
+  const swap = (value: string) => documents.get(value) ?? value;
+  return { ...report, applies_to: report.applies_to.map(swap), uses: report.uses.map((use) => ({ ...use, ref: swap(use.ref) })) };
+}
+
+/** "a component", "an edge case". */
+const aKind = (kind: Kind) => {
+  const word = KIND_INFO[kind].singular.toLowerCase();
+  return `${/^[aeiou]/.test(word) ? "an" : "a"} ${word}`;
+};
+
 /**
  * Checks that need the collection: do the referenced documents exist, is the
  * report aimed at the right kind of document, and is it safe to store.
+ *
+ * `referenced` holds the earlier reports this one names by ID (see
+ * `reportRefs`). A name that is missing from it does not exist.
  */
-export function checkReport(collection: Collection, report: Report): ReportIssue[] {
+export function checkReport(collection: Collection, report: Report, referenced: ReferencedReports = new Map()): ReportIssue[] {
   const issues: ReportIssue[] = [];
   const add = (path: string, message: string) => issues.push({ path, message });
 
@@ -166,33 +249,75 @@ export function checkReport(collection: Collection, report: Report): ReportIssue
     }
   }
 
-  if (report.type === "outcome") {
-    const doc = collection.byId.get(report.doc);
-    if (!doc) add("doc", `"${report.doc}" does not exist`);
-    else if (doc.kind === "edge-cases") add("doc", "must be the recipe, component or pattern you built from, not an edge case");
+  /** The kind of document a reference names, or null after adding the issue that it names nothing usable. */
+  const kindOf = (value: string, path: string): Kind | null => {
+    if (!isReportId(value)) {
+      const doc = collection.byId.get(value);
+      if (!doc) add(path, `"${value}" does not exist`);
+      return doc?.kind ?? null;
+    }
+    const earlier = referenced.get(value);
+    if (!earlier) add(path, `there is no report "${value}"`);
+    else if (earlier.type !== "addition" || !earlier.kind)
+      add(path, `"${value}" is ${earlier.type === "outcome" ? "an outcome" : "a dispute"}. Only an addition, which proposes a new document, can be named here.`);
+    else if (earlier.status === "declined" || earlier.status === "duplicate")
+      add(
+        path,
+        `"${value}" was ${earlier.status === "declined" ? "declined" : "marked as a duplicate"}, so it will not become a document. Check it for the maintainer's reply, then name an existing document or send a new proposal.`,
+      );
+    else return earlier.kind;
+    return null;
+  };
 
+  /** Adds an issue for every value that appears more than once. */
+  const once = (values: string[], path: (index: number) => string) => {
     const seen = new Set<string>();
+    values.forEach((value, index) => {
+      if (seen.has(value)) add(path(index), `"${value}" is listed more than once`);
+      seen.add(value);
+    });
+  };
+
+  if (report.type === "outcome") {
+    if (kindOf(report.doc, "doc") === "edge-cases") add("doc", "must be the recipe, component or pattern you built from, not an edge case");
+
     report.edge_cases.forEach((entry, index) => {
       const target = collection.byId.get(entry.id);
       if (!target) add(`edge_cases.${index}.id`, `"${entry.id}" does not exist`);
       else if (target.kind !== "edge-cases") add(`edge_cases.${index}.id`, `"${entry.id}" is not an edge case`);
-      if (seen.has(entry.id)) add(`edge_cases.${index}.id`, `"${entry.id}" is listed more than once`);
-      seen.add(entry.id);
       if (["skipped", "not_applicable", "disagree"].includes(entry.result) && !entry.note)
         add(`edge_cases.${index}.note`, `a result of "${entry.result}" needs a note saying why`);
     });
+    once(
+      report.edge_cases.map((entry) => entry.id),
+      (index) => `edge_cases.${index}.id`,
+    );
 
     if (report.edge_cases.length === 0 && !report.notes)
       add("(body)", "an outcome report needs at least one entry in edge_cases, or notes");
   }
 
   if (report.type === "addition") {
-    report.applies_to.forEach((ref, index) => {
-      const target = collection.byId.get(ref);
-      if (!target) add(`applies_to.${index}`, `"${ref}" does not exist`);
-      else if (report.kind === "edge-cases" && target.kind === "edge-cases")
-        add(`applies_to.${index}`, "an edge case cannot apply to another edge case");
+    report.applies_to.forEach((value, index) => {
+      const kind = kindOf(value, `applies_to.${index}`);
+      if (report.kind === "edge-cases" && kind === "edge-cases") add(`applies_to.${index}`, "an edge case cannot apply to another edge case");
     });
+    once(report.applies_to, (index) => `applies_to.${index}`);
+
+    if (report.kind === "edge-cases") {
+      if (report.uses.length > 0) add("uses", "an edge case has no `uses`. Name the documents it belongs to in `applies_to`.");
+    } else {
+      const allowed = ALLOWED_USES[report.kind];
+      report.uses.forEach((use, index) => {
+        const kind = kindOf(use.ref, `uses.${index}.ref`);
+        if (kind && !allowed.includes(kind))
+          add(`uses.${index}.ref`, `${aKind(report.kind)} cannot use ${aKind(kind)}. It can use: ${allowed.map((item) => KIND_INFO[item].plural.toLowerCase()).join(", ")}.`);
+      });
+      once(
+        report.uses.map((use) => use.ref),
+        (index) => `uses.${index}.ref`,
+      );
+    }
 
     const found = headings(report.body);
     if (found.some((heading) => heading.depth === 1)) add("body", "must not contain a level-1 heading; the title is a separate field");
@@ -223,7 +348,8 @@ export function summarizeReport(report: Report): string {
       const counts = new Map<string, number>();
       for (const entry of report.edge_cases) counts.set(entry.result, (counts.get(entry.result) ?? 0) + 1);
       const tally = [...counts].map(([result, count]) => `${count} ${result}`).join(", ");
-      return `Built from ${report.doc}${tally ? `: ${tally}` : ""}${report.notes ? " (with notes)" : ""}`;
+      const source = isReportId(report.doc) ? `the proposal ${report.doc}` : report.doc;
+      return `Built from ${source}${tally ? `: ${tally}` : ""}${report.notes ? " (with notes)" : ""}`;
     }
     case "addition":
       return `New ${report.kind.replace(/s$/, "").replace("-", " ")}: ${report.title}`;
@@ -232,7 +358,8 @@ export function summarizeReport(report: Report): string {
   }
 }
 
-/** The document a report is about, if it is about one. */
+/** The published document a report is about, if it is about one. */
 export function reportSubject(report: Report): string | null {
-  return report.type === "addition" ? (report.applies_to[0] ?? null) : report.doc;
+  const subject = report.type === "addition" ? report.applies_to.find(isId) : report.doc;
+  return subject && isId(subject) ? subject : null;
 }

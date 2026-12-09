@@ -5,6 +5,7 @@ applies_to:
   - patterns/soft-deletion
   - components/full-text-search
   - recipes/team-messaging
+  - components/semantic-retrieval
 level: must
 ---
 
@@ -16,7 +17,7 @@ The same applies to edits: the old text of an edited message remains searchable.
 
 ## Expected behavior
 
-- Deletion and edit are published as events, and every system holding a copy of the content subscribes: search index, caches, denormalised previews, unsent notifications.
+- Deletion and edit are published as events, and every system holding a copy of the content subscribes: search index, passage and embedding stores, caches, denormalised previews, unsent notifications.
 - The primary row's content is blanked at deletion time, not just flagged, unless a retention policy explicitly requires keeping it.
 - There is a written list of every place message content is copied to. Adding a new copy means adding it to the deletion path.
 - Queued notifications re-read the message when they are sent, and are dropped if it is gone.

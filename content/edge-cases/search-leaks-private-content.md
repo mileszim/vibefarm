@@ -4,6 +4,7 @@ summary: Search results, snippets, counts and suggestions must be filtered by th
 applies_to:
   - components/full-text-search
   - components/access-control
+  - components/semantic-retrieval
 level: must
 ---
 

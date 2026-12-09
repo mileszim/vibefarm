@@ -9,6 +9,13 @@ export default defineConfig({
     entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: "2026-12-09",
     compatibilityFlags: ["nodejs_compat"],
+    // Workers Logs and Traces, queryable in the dashboard. Every request is kept,
+    // with spans for D1, the rate limiter and the review queue.
+    observability: {
+      enabled: true,
+      logs: { enabled: true, invocationLogs: true },
+      traces: { enabled: true },
+    },
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",

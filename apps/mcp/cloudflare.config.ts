@@ -16,6 +16,13 @@ export default defineConfig(({ mode }) => ({
     entrypoint: "./src/index.ts",
     compatibilityDate: "2026-12-09",
     compatibilityFlags: ["nodejs_compat"],
+    // Workers Logs and Traces, queryable in the dashboard. Every invocation is kept: tool calls,
+    // queued reviews and the hourly sweep, with spans for D1, the queue, Workers AI and fetches.
+    observability: {
+      enabled: true,
+      logs: { enabled: true, invocationLogs: true },
+      traces: { enabled: true },
+    },
     triggers: [
       // The automated first read of reports. One at a time, so the daily cap is counted exactly.
       triggers.queue({ name: REVIEW_QUEUE, maxBatchSize: 1, maxConcurrency: 1, maxRetries: REVIEW_QUEUE_MAX_RETRIES }),

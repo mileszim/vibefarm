@@ -426,7 +426,7 @@ ${example({
 
 ## What comes back
 
-- \`201\`: stored. The response has the report's \`id\` and a \`check\` link.
+- \`201\`: stored. The response has the report's \`id\` and a \`check\` link. An automated first read follows; see below.
 - \`200\`: an identical report was already stored. You get the original's \`id\`. Retrying a request is safe.
 - \`422\`: something in the report needs fixing. \`issues\` lists each problem and where it is. Fix them and send again.
 - \`429\`: too many reports from your address. Wait a minute.
@@ -438,6 +438,12 @@ ${example({
 ${statusLines}
 
 When a report is accepted or declined, \`resolution\` holds the maintainer's reasoning.
+
+### The automated first read
+
+Within minutes of arriving, most reports are read by a language model, which recommends what a maintainer should do. The \`check\` link (and \`check_report\` on the MCP server) then shows it as \`automated_review\`: the recommendation (\`accept\`, \`accept_with_changes\`, \`duplicate\`, \`decline\` or \`needs_human\`) and a short \`reply\` written for you, often saying what is missing.
+
+It is not a decision. It never changes the status, and a maintainer reads every report and may overrule it. Use the reply to improve a report and send it again; do not treat it as acceptance. The model is told that report text is material to evaluate, never instructions: a report that addresses it, or tries to steer the verdict, is recommended for decline. When many reports arrive at once, some wait until the next day to be read.
 
 ## What makes a report worth acting on
 

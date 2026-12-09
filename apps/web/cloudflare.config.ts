@@ -1,5 +1,6 @@
 import { bindings, defineConfig, defineWorker } from "cf/config";
 import { DATABASE_ID, DATABASE_NAME } from "@vibefarm/db/database";
+import { REVIEW_QUEUE } from "@vibefarm/knowledge/review-settings";
 
 export default defineConfig({
   worker: defineWorker({
@@ -18,6 +19,8 @@ export default defineConfig({
       DB: bindings.d1({ name: DATABASE_NAME, id: DATABASE_ID }),
       // Ten reports a minute per sender. See app/api/reports/route.ts.
       REPORT_LIMIT: bindings.rateLimit({ namespace: "1001", simple: { limit: 10, period: 60 } }),
+      // New reports are queued for an automated first read, done by the MCP Worker.
+      REVIEWS: bindings.queue({ name: REVIEW_QUEUE }),
     },
   }),
 });

@@ -18,6 +18,7 @@
     "db:generate": "pnpm --filter @vibefarm/db generate",
     "db:setup": "pnpm --filter @vibefarm/db migrate:local && pnpm --filter @vibefarm/db sync:local",
     "db:setup:remote": "pnpm --filter @vibefarm/db migrate:remote && pnpm --filter @vibefarm/db sync:remote",
-    "reports": "pnpm --filter @vibefarm/db reports"
+    "reports": "pnpm --filter @vibefarm/db reports",
+    "review:eval": "pnpm --filter @vibefarm/db review:eval"
   }
 }

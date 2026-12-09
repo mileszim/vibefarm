@@ -1,5 +1,21 @@
+import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import type { Kind, Level, Need, Report, ReportStatus, ReportType, Scale, Source, Status } from "@vibefarm/knowledge";
+import type {
+  AdditionSuggestion,
+  DisputeChange,
+  Kind,
+  Level,
+  Need,
+  OutcomeFollowUp,
+  Report,
+  ReportStatus,
+  ReportType,
+  ReviewConfidence,
+  ReviewVerdict,
+  Scale,
+  Source,
+  Status,
+} from "@vibefarm/knowledge";
 
 /**
  * Two groups of tables.
@@ -10,6 +26,9 @@ import type { Kind, Level, Need, Report, ReportStatus, ReportType, Scale, Source
  *
  * `reports` is the inbox: what agents and people send back. The website only
  * ever inserts into it. Nothing in it is published.
+ *
+ * `reviews` holds the automated first read of each report: a model's
+ * recommendation for the maintainer. It never changes a report's status.
  */
 
 export const docs = sqliteTable(
@@ -80,6 +99,57 @@ export const reports = sqliteTable(
   ],
 );
 
+export const REVIEW_STATES = ["pending", "done", "failed"] as const;
+export type ReviewState = (typeof REVIEW_STATES)[number];
+/** `auto`: queued when the report arrived, at most one per report and prompt version. `manual`: run again by a maintainer. */
+export type ReviewTrigger = "auto" | "manual";
+
+export const reviews = sqliteTable(
+  "reviews",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    reportId: text("report_id")
+      .notNull()
+      .references(() => reports.id),
+    trigger: text("trigger").$type<ReviewTrigger>().notNull(),
+    /** `pending` while the model is working, then `done`, or `failed` when no valid answer came back. */
+    state: text("state").$type<ReviewState>().notNull(),
+    verdict: text("verdict").$type<ReviewVerdict>(),
+    confidence: text("confidence").$type<ReviewConfidence>(),
+    /** For the maintainer only. */
+    reasons: text("reasons", { mode: "json" }).$type<string[]>(),
+    /** For the sender, shown as an automated first read. */
+    reply: text("reply"),
+    /** For the maintainer only. */
+    concerns: text("concerns", { mode: "json" }).$type<string[]>(),
+    /** Additions: the document that already covers it. */
+    duplicateOf: text("duplicate_of"),
+    /** Additions: the model's reading of what the proposal is. */
+    suggested: text("suggested", { mode: "json" }).$type<AdditionSuggestion>(),
+    /** Disputes: the change the model recommends. */
+    change: text("change", { mode: "json" }).$type<DisputeChange>(),
+    /** Outcomes: what a maintainer may want to follow up. */
+    followUps: text("follow_ups", { mode: "json" }).$type<OutcomeFollowUp[]>(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    /** Model calls made: two when the first answer did not pass the checks. */
+    attempts: integer("attempts").notNull().default(0),
+    /** Why the review failed. */
+    error: text("error"),
+    /** The last answer that failed the checks, for the maintainer to look at. Never shown to the sender. */
+    rawOutput: text("raw_output"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    completedAt: integer("completed_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    // One automated review per report and prompt version, however often the message is delivered.
+    uniqueIndex("reviews_auto_idx").on(table.reportId, table.promptVersion).where(sql`"trigger" = 'auto'`),
+    index("reviews_report_idx").on(table.reportId, table.createdAt),
+    index("reviews_created_idx").on(table.createdAt),
+  ],
+);
+
 export type DocRow = typeof docs.$inferSelect;
 export type LinkRow = typeof links.$inferSelect;
 export type ReportRow = typeof reports.$inferSelect;
+export type ReviewRow = typeof reviews.$inferSelect;

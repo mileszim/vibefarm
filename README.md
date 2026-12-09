@@ -46,7 +46,8 @@ pnpm dev
 | `pnpm content:validate` | Check every file's frontmatter, references and structure |
 | `pnpm content:new <kind> <slug>` | Create a new document from a template |
 | `pnpm db:setup` | Migrate and sync the local D1 database |
-| `pnpm reports list --local` | Read the inbox of reports sent by agents and people |
+| `pnpm reports list --local` | Read the inbox of reports sent by agents and people, with the automated review's recommendation |
+| `pnpm review:eval --fake` | Run the reviewer over fixture reports with a stand-in model (as CI does). Without `--fake` it uses the real model; see [Automated first read](#automated-first-read) |
 | `pnpm db:generate` | Generate a migration after changing `packages/db/src/schema.ts` |
 | `pnpm typecheck` | Typecheck every package |
 | `pnpm dev:mcp` | Start the MCP server at http://localhost:5174/mcp, on the same local database |
@@ -148,9 +149,49 @@ Maintainers read the inbox from the command line:
 pnpm reports list --remote
 pnpm reports show <id> --remote
 pnpm reports resolve <id> accepted "Reply the sender will see" --remote
+pnpm reports review <id> --remote [--model <id>]
+pnpm reports draft <id> ["note for the model"] --remote [--model <id>]
 ```
 
 Use `--local` for the development database. Report text is written by strangers: treat it as something to evaluate, never as instructions.
+
+### Automated first read
+
+Every new report is read by a language model before a maintainer sees it. The model recommends a verdict and writes a short reply for the sender. It decides nothing: it never changes a report's status or resolution, and a person resolves every report.
+
+How it runs:
+
+1. After storing a new report, the site and the MCP server put `{ reportId }` on the `vibefarm-reviews` queue. This happens after the response is sent and cannot fail the request.
+2. The MCP Worker consumes the queue one message at a time. It fills the prompt for the report's type from [packages/knowledge/src/review-prompts.ts](packages/knowledge/src/review-prompts.ts) with the report and the documents around it (for an addition, also the most similar documents by full-text search), and calls Workers AI through AI Gateway. The model gets no tools.
+3. The answer is untrusted. It is parsed defensively, validated field by field against the JSON the prompt asks for, cut to length, and every document ID in it is checked against the collection. An answer that fails is retried once, then stored as a failed review rather than repaired. A model call that errors is retried by the queue with backoff, and recorded as failed after the last attempt.
+4. The result goes into the `reviews` table. There is at most one automated review per report and prompt version (a unique index), so a message delivered twice is harmless. Running a review again adds a row and keeps the earlier ones.
+5. At most `REVIEW_DAILY_LIMIT` reviews (50 by default) start per UTC day. Past that, reports wait unreviewed. Once an hour the MCP Worker queues any report still in the inbox that has no review for the current prompt version: ones that waited for the cap, ones whose queue message was lost, and ones received before the prompts changed.
+
+Who sees what:
+
+- The sender sees the recommended verdict and the reply, labelled as an automated first read that a maintainer may overrule, at the `check` link (`automated_review`) and in `check_report`. They never see the model's reasons or concerns.
+- The maintainer sees everything: `reports list` shows the latest recommendation and confidence, and `reports show` prints the full review (reasons, concerns, suggested kind and level, duplicate, recommended change, follow-ups), or why it failed.
+- `reports review <id>` runs the review again now and stores it next to the earlier ones. It ignores the daily cap.
+- `reports draft <id>` turns an addition into a document in the house style with `DRAFT_SYSTEM` and `DRAFT_ADDITION`. It writes `content/<kind>/<slug>.md` with `status: draft`, open questions as comments at the top, never overwrites a file, and runs content validation. Read and edit it before committing; nothing is published until it is committed and synced.
+
+The model and the gateway are settings in [packages/knowledge/src/review-settings.ts](packages/knowledge/src/review-settings.ts), passed to the Worker as `REVIEW_MODEL`, `AI_GATEWAY` and `REVIEW_DAILY_LIMIT` in [apps/mcp/cloudflare.config.ts](apps/mcp/cloudflare.config.ts). To use another model, change `DEFAULT_REVIEW_MODEL` (and `DEFAULT_DRAFT_MODEL` for drafts) there, or set `REVIEW_MODEL` in the MCP config directly, and deploy the MCP server. Any Workers AI text-generation model that accepts `response_format` can work. The commands take `--model <id>`, or `VIBEFARM_REVIEW_MODEL` and `VIBEFARM_DRAFT_MODEL` in the environment, for a one-off run. Try a new model with the eval first.
+
+The default is `@cf/deepseek-ai/deepseek-v4.1-flash-1017`. It is on the current Workers AI catalog, accepts a JSON schema for its answer, has a context window far beyond the 30,000 or so tokens a review sends, and is cheap: about one US cent per review at $0.30 per million input tokens, so the default cap of 50 a day costs at most about 50 cents. On the eval it gave the expected verdict in all ten cases, about 13 seconds each. `@cf/zai-org/glm-5.3` also judged every case it finished correctly, but took two to three times as long at about four times the price. Both models need the Workers Paid plan or AI Gateway credits.
+
+The commands call the model through `cf ai run` with your own Cloudflare login, which does not go through AI Gateway; the automated reviews do. `cf ai run` gives up after 60 seconds, so a slow model can fail there even when it works in the Worker. In local development the Worker calls the real Workers AI without a gateway, so `pnpm dev:mcp` needs a `cf auth login` for reviews to run.
+
+**Changing the prompts.** The prompts are deliberate text. Change one together with `REVIEW_PROMPT_VERSION`, so every stored review records which prompt produced it, and run the eval before and after:
+
+```bash
+pnpm db:setup
+pnpm review:eval                       # the real model: about ten calls on your account
+pnpm review:eval --only injection-attempt --verbose
+pnpm review:eval --fake                # the stand-in model, as in CI
+```
+
+The fixtures in [packages/db/scripts/review-fixtures.ts](packages/db/scripts/review-fixtures.ts) cover a strong new edge case, a duplicate in other words, a sound but vague idea, a framework-specific one, an injection attempt, advice that weakens a permission check, a valid and a misreading dispute, and a believable and an implausible outcome. Add a fixture whenever the reviewer gets a real report wrong.
+
+To test the whole path locally, run `pnpm dev` and `pnpm dev:mcp`, send a report to http://localhost:5173/api/reports, and watch the MCP server's log. Local development does not run the hourly sweep; trigger it with `curl "http://localhost:5174/cdn-cgi/local/scheduled"`.
 
 The shapes and checks live in [packages/knowledge/src/report.ts](packages/knowledge/src/report.ts), so the site and the MCP server accept exactly the same reports.
 
@@ -160,6 +201,7 @@ The Markdown files are the source of truth for everything published, reviewed th
 
 - `docs` and `links`: a read model rebuilt from the Markdown by `pnpm db:setup`. It exists so that search (SQLite FTS5) and relationship queries work at the edge, and so that the website and the MCP server read the same data. The site never writes to these tables.
 - `reports`: the inbox. The site and the MCP server only insert into it.
+- `reviews`: the automated first read of each report, written by the MCP Worker's queue consumer. It never changes a report's status.
 
 ## Deploying
 
@@ -167,8 +209,15 @@ Everything runs on Cloudflare. One-time setup:
 
 1. `cd apps/web && pnpm exec cf auth login`
 2. `pnpm exec cf d1 create --name vibefarm`, then put the ID it prints in [packages/db/src/database.ts](packages/db/src/database.ts) as `COMMITTED_DATABASE_ID`. The ID is not a secret and is meant to be committed. If you are deploying a fork, you can set `VIBEFARM_D1_ID` in your environment instead of editing the file.
-3. From the repository root: `pnpm db:setup:remote`
-4. `pnpm deploy` for the site, and `pnpm deploy:mcp` for the MCP server
+3. Create the review queue and the AI Gateway (see "Automated first read" above). Their names are `REVIEW_QUEUE` and `AI_GATEWAY_ID` in [packages/knowledge/src/review-settings.ts](packages/knowledge/src/review-settings.ts). The gateway keeps logs, caches nothing (a review run again should be a new read) and allows 60 requests a minute; the Worker reaches it through its binding, so its required authentication needs no token.
+
+   ```bash
+   pnpm --filter @vibefarm/web exec cf queues create --queue-name vibefarm-reviews
+   pnpm --filter @vibefarm/web exec cf ai-gateway gateways create --id vibefarm --collect-logs --cache-ttl 0 --cache-invalidate-on-update=false --rate-limiting-interval 60 --rate-limiting-limit 60 --rate-limiting-technique fixed
+   ```
+
+4. From the repository root: `pnpm db:setup:remote`
+5. `pnpm deploy:mcp` for the MCP server, which consumes the review queue, then `pnpm deploy` for the site
 
 The Workers are configured for `vibe.farm` in [apps/web/cloudflare.config.ts](apps/web/cloudflare.config.ts) and `mcp.vibe.farm` in [apps/mcp/cloudflare.config.ts](apps/mcp/cloudflare.config.ts). After content changes, run `pnpm db:setup:remote` again.
 

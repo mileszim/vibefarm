@@ -22,3 +22,5 @@ jobs:
         run: pnpm typecheck
       - name: Build
         run: pnpm build
+      - name: Review eval (stand-in model)
+        run: pnpm db:setup && pnpm review:eval --fake

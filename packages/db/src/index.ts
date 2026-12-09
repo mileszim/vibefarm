@@ -15,6 +15,7 @@ import {
 import * as schema from "./schema.ts";
 
 export * from "./schema.ts";
+export * from "./reviews.ts";
 
 export type Database = ReturnType<typeof createDb>;
 
@@ -81,23 +82,36 @@ export const HIT_CLOSE = "\u0003";
 /**
  * Turn what someone typed into an FTS5 query: every word must match, and the
  * last word matches as a prefix. Quoting each word keeps FTS5 syntax out of reach.
+ *
+ * With `match: "any"`, a document matches if it has any of the longer words,
+ * ranked by how well it matches. That is for finding documents similar to a
+ * passage of text, such as a proposal's title and summary.
  */
-export function toFtsQuery(input: string): string | null {
-  const words = input.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 8) ?? [];
+export function toFtsQuery(input: string, match: "all" | "any" = "all"): string | null {
+  const all = input.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (match === "any") {
+    const words = [...new Set(all.filter((word) => word.length > 3 && !STOP_WORDS.has(word)))].slice(0, 24);
+    return words.length > 0 ? words.map((word) => `"${word}"`).join(" OR ") : null;
+  }
+  const words = all.slice(0, 8);
   if (words.length === 0) return null;
   return words.map((word, index) => `"${word}"${index === words.length - 1 ? "*" : ""}`).join(" ");
 }
 
-export async function searchDocs(db: Database, input: string, limit = 30): Promise<SearchHit[]> {
-  const query = toFtsQuery(input);
+const STOP_WORDS = new Set(["this", "that", "with", "from", "when", "what", "which", "their", "there", "they", "have", "been", "were", "should", "would", "could", "into", "than", "then", "them", "only", "also", "after", "before", "about", "does", "must", "instead"]);
+
+export async function searchDocs(db: Database, input: string, limit = 30, match: "all" | "any" = "all"): Promise<SearchHit[]> {
+  const query = toFtsQuery(input, match);
   if (!query) return [];
-  return db.all<SearchHit>(sql`
+  // `values` rather than `all`: it returns rows as arrays with every driver, including the scripts' proxy.
+  const rows = await db.values<[string, string]>(sql`
     SELECT id, snippet(docs_fts, 3, ${HIT_OPEN}, ${HIT_CLOSE}, ' … ', 28) AS excerpt
     FROM docs_fts
     WHERE docs_fts MATCH ${query}
     ORDER BY bm25(docs_fts, 0.0, 10.0, 5.0, 1.0)
     LIMIT ${limit}
   `);
+  return rows.map(([id, excerpt]) => ({ id, excerpt }));
 }
 
 export type StoredReport = { row: schema.ReportRow; created: boolean };
@@ -169,8 +183,16 @@ export async function submitReport(db: Database, collection: Collection, input: 
   return { ok: true, ...stored };
 }
 
-/** What the sender of a report is shown about it. The payload is not echoed back. */
-export function publicReport(row: schema.ReportRow, baseUrl: string) {
+/** What the sender is told about the automated first read. Labelled, so no one mistakes it for a decision. */
+export const AUTOMATED_REVIEW_NOTE =
+  "An automated first read by a language model, not a decision. A maintainer reads every report, decides, and may overrule it.";
+
+/**
+ * What the sender of a report is shown about it. The payload is not echoed
+ * back. Of the automated review, only the verdict and the reply written for
+ * the sender are shown; the reasons and concerns are for the maintainer.
+ */
+export function publicReport(row: schema.ReportRow, baseUrl: string, review: schema.ReviewRow | null = null) {
   return {
     id: row.id,
     type: row.type,
@@ -178,6 +200,15 @@ export function publicReport(row: schema.ReportRow, baseUrl: string) {
     status: row.status,
     status_meaning: REPORT_STATUS_INFO[row.status],
     resolution: row.resolution,
+    automated_review:
+      review && review.state === "done" && review.verdict && review.reply
+        ? {
+            note: AUTOMATED_REVIEW_NOTE,
+            recommended: review.verdict,
+            reply: review.reply,
+            reviewed_at: (review.completedAt ?? review.createdAt).toISOString(),
+          }
+        : null,
     created_at: row.createdAt.toISOString(),
     resolved_at: row.resolvedAt?.toISOString() ?? null,
     check: `${baseUrl}/api/reports/${row.id}`,

@@ -15,7 +15,8 @@
     "migrate:remote": "node scripts/d1.ts migrate --remote",
     "sync:local": "node scripts/d1.ts sync --local",
     "sync:remote": "node scripts/d1.ts sync --remote",
-    "reports": "node scripts/reports.ts"
+    "reports": "node scripts/reports.ts",
+    "review:eval": "node scripts/review-eval.ts"
   },
   "dependencies": {
     "@vibefarm/knowledge": "workspace:*",

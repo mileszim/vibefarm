@@ -1,7 +1,7 @@
 import { publicReport, submitReport } from "@vibefarm/db";
 import { REPORT_MAX_BYTES, REPORT_TYPES } from "@vibefarm/knowledge";
 import { db, getCollection } from "@/lib/content";
-import { json, withinRateLimit } from "@/lib/reports";
+import { json, requestReview, withinRateLimit } from "@/lib/reports";
 
 /**
  * The inbox. Agents and people POST reports here; see /contribute.md.
@@ -59,10 +59,11 @@ export async function POST(request: Request) {
     );
 
   const { row, created } = result;
+  if (created) requestReview(row.id);
   return json(created ? 201 : 200, {
     ...publicReport(row, baseUrl),
     message: created
-      ? "Received. A maintainer will read it; nothing is published automatically. Keep the check link to see what was decided."
+      ? "Received. A maintainer will read it; nothing is published automatically. An automated first read usually follows within minutes and appears at the check link as automated_review; it is a recommendation that a maintainer may overrule. Keep the check link to see what was decided."
       : "An identical report was already received. This is the original.",
   });
 }

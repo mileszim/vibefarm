@@ -1,6 +1,18 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { HIT_CLOSE, HIT_OPEN, createDb, getReport, loadDocs, publicReport, searchDocs, submitReport, type Database } from "@vibefarm/db";
+import {
+  HIT_CLOSE,
+  HIT_OPEN,
+  createDb,
+  getReport,
+  latestReview,
+  loadDocs,
+  publicReport,
+  queueReview,
+  searchDocs,
+  submitReport,
+  type Database,
+} from "@vibefarm/db";
 import {
   DESCRIPTION,
   KINDS,
@@ -59,7 +71,7 @@ const planOptions = {
 
 const withoutType = { type: true } as const;
 
-export function createServer(env: Env, sender: string): McpServer {
+export function createServer(env: Env, sender: string, ctx: ExecutionContext): McpServer {
   const baseUrl = env.SITE_URL;
   const db: Database = createDb(env.DB);
 
@@ -210,6 +222,9 @@ export function createServer(env: Env, sender: string): McpServer {
         `The report was not stored. Fix these and send it again:\n\n${result.issues.map((issue) => `- \`${issue.path || "report"}\`: ${issue.message}`).join("\n")}`,
       );
 
+    // The automated first read runs after this response, on the review queue.
+    if (result.created) ctx.waitUntil(queueReview(env.REVIEWS, result.row.id));
+
     const stored = publicReport(result.row, baseUrl);
     const lines = [
       `- ID: \`${stored.id}\``,
@@ -218,7 +233,7 @@ export function createServer(env: Env, sender: string): McpServer {
       ...(stored.resolution ? [`- Reply from a maintainer: ${stored.resolution}`] : []),
     ];
     return text(
-      `${result.created ? "Report received. Thank you." : "An identical report was already received. This is the original."}\n\n${lines.join("\n")}\n\nA maintainer will read it. Nothing is published automatically. To see what was decided, call \`check_report\` with the ID, or open ${stored.check}. Consider recording the ID in the project's vibe.farm note.`,
+      `${result.created ? "Report received. Thank you." : "An identical report was already received. This is the original."}\n\n${lines.join("\n")}\n\nA maintainer will read it. Nothing is published automatically. An automated first read usually follows within minutes; it is a recommendation, not a decision. To see what was decided, call \`check_report\` with the ID, or open ${stored.check}. Consider recording the ID in the project's vibe.farm note.`,
     );
   }
 
@@ -262,20 +277,25 @@ export function createServer(env: Env, sender: string): McpServer {
     "check_report",
     {
       title: "Check what was decided about a report",
-      description: "The status of a report you sent earlier, and the maintainer's reply once there is one.",
+      description:
+        "The status of a report you sent earlier, the maintainer's reply once there is one, and the automated first read of it, which is a recommendation a maintainer may overrule.",
       inputSchema: z.object({ id: z.string().describe('The report ID you were given, e.g. "rpt_…".') }),
       annotations: READ_ONLY,
     },
     async ({ id }) => {
       const row = await getReport(db, id.trim());
       if (!row) return failure(`There is no report "${id}".`);
-      const stored = publicReport(row, baseUrl);
+      const stored = publicReport(row, baseUrl, await latestReview(db, row.id));
+      const review = stored.automated_review;
       return text(
         [
           `Report \`${stored.id}\` (${stored.type}): ${stored.summary}`,
           `Status: ${stored.status}. ${stored.status_meaning}`,
           // The reply is written by a maintainer; the summary was derived from what the sender wrote.
-          stored.resolution ? `Reply from a maintainer: ${stored.resolution}` : "No reply yet.",
+          stored.resolution ? `Reply from a maintainer: ${stored.resolution}` : "No reply from a maintainer yet.",
+          review
+            ? `Automated first read (${review.reviewed_at}): recommends \`${review.recommended}\`. ${review.reply}\n\n${review.note}`
+            : "No automated first read yet.",
         ].join("\n\n"),
       );
     },

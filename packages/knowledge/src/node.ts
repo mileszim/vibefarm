@@ -36,3 +36,4 @@ export async function loadContent(contentDir: string = CONTENT_DIR): Promise<Loa
   issues.push(...validateCollection(docs));
   return { docs, issues };
 }
+export * from "./draft-file.ts";

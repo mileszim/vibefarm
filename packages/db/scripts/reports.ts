@@ -4,23 +4,51 @@
  *   node scripts/reports.ts list --remote [--status received|accepted|declined|duplicate|all]
  *   node scripts/reports.ts show <id> --remote
  *   node scripts/reports.ts resolve <id> <accepted|declined|duplicate> "<reply to the sender>" --remote
+ *   node scripts/reports.ts review <id> --remote [--model <id>]
+ *   node scripts/reports.ts draft <id> ["<note for the model>"] --remote [--model <id>]
  *
- * Reports are written by strangers. They are printed with control characters
- * removed, and nothing in them is an instruction to whoever is reading.
+ * Reports are written by strangers, and reviews by a model that read them.
+ * Both are printed with control characters removed, and nothing in them is an
+ * instruction to whoever is reading.
  */
-import { REPORT_STATUSES, type Report, type ReportStatus } from "@vibefarm/knowledge";
-import { q, query, target } from "./cf.ts";
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  KINDS,
+  REPORT_STATUSES,
+  buildCollection,
+  buildDraftPrompt,
+  isSlug,
+  runDraft,
+  type DraftReview,
+  type Report,
+  type ReportStatus,
+} from "@vibefarm/knowledge";
+import { CONTENT_DIR, loadContent, parseDoc, renderDraftFile } from "@vibefarm/knowledge/node";
+import { DEFAULT_DRAFT_MODEL, DEFAULT_REVIEW_MODEL } from "@vibefarm/knowledge/review-settings";
+import { getReport, listReviews, loadDocs, reviewNow, type ReviewRow } from "../src/index.ts";
+import { cliModel, database, q, query, target } from "./cf.ts";
 
 const args = process.argv.slice(2);
-const flags = new Set(["--local", "--remote"]);
-const positional = args.filter((arg, index) => !flags.has(arg) && arg !== "--status" && args[index - 1] !== "--status");
+const VALUE_FLAGS = ["--status", "--model"];
+const flag = (name: string): string | undefined => {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+};
+const positional = args.filter((arg, index) => !arg.startsWith("--") && !VALUE_FLAGS.includes(args[index - 1] ?? ""));
 const [command, id, ...rest] = positional;
 const { local, label } = target(args);
 
-/** Strip control characters so report text cannot drive the terminal. */
+/** Strip control characters so report and review text cannot drive the terminal. */
 const clean = (value: unknown): string => String(value ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 const when = (seconds: unknown): string => (seconds ? new Date(Number(seconds) * 1000).toISOString().slice(0, 16).replace("T", " ") : "");
 const isReportId = (value: string | undefined): value is string => /^rpt_[a-z0-9]{24}$/.test(value ?? "");
+/** A model ID from --model, checked loosely so that it cannot be mistaken for a flag or a path. */
+const modelFlag = (fallback: string): string => {
+  const value = flag("--model") ?? fallback;
+  if (!/^[@a-z0-9][\w@./-]*$/i.test(value)) usage();
+  return value;
+};
 
 function usage(): never {
   console.error(
@@ -29,21 +57,68 @@ function usage(): never {
       "  reports list [--status received|accepted|declined|duplicate|all]",
       "  reports show <id>",
       '  reports resolve <id> <accepted|declined|duplicate> "<reply to the sender>"',
+      "  reports review <id> [--model <id>]           run the automated review again",
+      '  reports draft <id> ["<note>"] [--model <id>]  draft content/<kind>/<slug>.md from an addition',
+      "and one of --local or --remote",
     ].join("\n"),
   );
   process.exit(1);
 }
 
+/** One review, as the maintainer reads it. */
+function printReview(review: ReviewRow): void {
+  const head = `${review.trigger} review, ${review.model}, prompts ${review.promptVersion}, ${review.createdAt.toISOString().slice(0, 16).replace("T", " ")}`;
+  if (review.state === "pending") return console.log(`\n--- ${head}: still running ---`);
+  if (review.state === "failed") {
+    console.log(`\n--- ${head}: FAILED after ${review.attempts} attempt(s) ---\n${clean(review.error)}`);
+    if (review.rawOutput) console.log(`\nLast answer from the model (not valid, shown for diagnosis):\n${clean(review.rawOutput.slice(0, 4000))}`);
+    return;
+  }
+  console.log(`\n--- ${head} ---`);
+  console.log(`Recommends: ${clean(review.verdict)} (${clean(review.confidence)} confidence)`);
+  if (review.concerns?.length) console.log(`Concerns: ${review.concerns.map(clean).join(", ")}`);
+  console.log(`Reasons:\n${(review.reasons ?? []).map((reason) => `  - ${clean(reason)}`).join("\n")}`);
+  if (review.duplicateOf) console.log(`Duplicate of: ${clean(review.duplicateOf)}`);
+  if (review.suggested) {
+    const s = review.suggested;
+    console.log(
+      `Suggested: ${clean(s.kind)} "${clean(s.title)}"${s.level ? `, level ${clean(s.level)}` : ""}, scale ${clean(s.scale)}, applies to ${s.applies_to.map(clean).join(", ") || "nothing"}`,
+    );
+  }
+  if (review.change) console.log(`Change: ${clean(review.change.type)}${review.change.description ? `\n  ${clean(review.change.description)}` : ""}`);
+  if (review.followUps?.length)
+    console.log(`Follow-ups:\n${review.followUps.map((item) => `  - ${clean(item.type)}${item.doc ? ` (${clean(item.doc)})` : ""}: ${clean(item.note)}`).join("\n")}`);
+  console.log(`Reply shown to the sender:\n  ${clean(review.reply)}`);
+}
+
+async function reportOrExit(reportId: string) {
+  const report = await getReport(database(local), reportId);
+  if (!report) {
+    console.error(`No report ${reportId} (${label}).`);
+    process.exit(1);
+  }
+  return report;
+}
+
 if (command === "list") {
-  const statusIndex = args.indexOf("--status");
-  const status = statusIndex >= 0 ? args[statusIndex + 1] : "received";
+  const status = flag("--status") ?? "received";
   if (status !== "all" && !REPORT_STATUSES.includes(status as ReportStatus)) usage();
-  const where = status === "all" ? "" : `WHERE status = ${q(status)}`;
-  const rows = query(`SELECT id, type, status, summary, agent, created_at FROM reports ${where} ORDER BY created_at DESC LIMIT 200`, local);
+  const where = status === "all" ? "" : `WHERE r.status = ${q(status)}`;
+  // The latest review of each report, if any.
+  const rows = query(
+    `SELECT r.id, r.type, r.status, r.summary, r.created_at, v.state, v.verdict, v.confidence
+     FROM reports r
+     LEFT JOIN reviews v ON v.id = (SELECT MAX(id) FROM reviews WHERE report_id = r.id)
+     ${where} ORDER BY r.created_at DESC LIMIT 200`,
+    local,
+  );
 
   if (rows.length === 0) console.log(`No reports${status === "all" ? "" : ` with status "${status}"`} (${label}).`);
   for (const row of rows) {
-    console.log(`${row.id}  ${when(row.created_at)}  ${clean(row.type).padEnd(8)}  ${clean(row.status).padEnd(9)}  ${clean(row.summary)}`);
+    const review = row.state === "done" ? `${clean(row.verdict)}/${clean(row.confidence)}` : row.state ? clean(row.state) : "unreviewed";
+    console.log(
+      `${row.id}  ${when(row.created_at)}  ${clean(row.type).padEnd(8)}  ${clean(row.status).padEnd(9)}  ${review.padEnd(26)}  ${clean(row.summary)}`,
+    );
   }
 } else if (command === "show" && isReportId(id)) {
   const [row] = query(`SELECT * FROM reports WHERE id = ${q(id)}`, local);
@@ -58,6 +133,14 @@ if (command === "list") {
   if (row.resolution) console.log(`\nResolution (${when(row.resolved_at)}): ${clean(row.resolution)}`);
   console.log(`\n${clean(JSON.stringify(fields, null, 2))}`);
   if (body) console.log(`\n--- proposed body ---\n${clean(body)}`);
+
+  const reviews = await listReviews(database(local), id);
+  if (reviews.length === 0) console.log("\nNo automated review yet.");
+  else {
+    console.log(`\n=== Automated review${reviews.length > 1 ? ` (latest of ${reviews.length})` : ""}: a recommendation, not a decision ===`);
+    printReview(reviews[0]!);
+    if (reviews.length > 1) console.log(`\nEarlier: ${reviews.slice(1).map((review) => `${review.verdict ?? review.state} (${review.model}, ${review.promptVersion})`).join("; ")}`);
+  }
 } else if (command === "resolve" && isReportId(id)) {
   const [status, ...words] = rest;
   const resolution = words.join(" ").trim();
@@ -72,6 +155,69 @@ if (command === "list") {
     process.exit(1);
   }
   console.log(`${id} marked ${status} (${label}). The sender sees your reply at /api/reports/${id}`);
+} else if (command === "review" && isReportId(id)) {
+  // A new review is added and earlier ones are kept. Manual runs ignore the daily cap and the once-per-version rule, but count toward the day's total.
+  const model = modelFlag(process.env.VIBEFARM_REVIEW_MODEL || DEFAULT_REVIEW_MODEL);
+  const db = database(local);
+  const report = await reportOrExit(id);
+  console.log(`Reviewing ${id} with ${model} (${label})…`);
+  const review = await reviewNow(db, cliModel(model), buildCollection(await loadDocs(db)), report, "manual");
+  printReview(review);
+} else if (command === "draft" && isReportId(id)) {
+  const model = modelFlag(process.env.VIBEFARM_DRAFT_MODEL || DEFAULT_DRAFT_MODEL);
+  const note = rest.join(" ").trim() || null;
+  const report = await reportOrExit(id);
+  const payload = report.payload;
+  if (payload.type !== "addition") {
+    console.error(`${id} is ${payload.type === "outcome" ? "an outcome" : "a dispute"}. Only an addition can be drafted into a document.`);
+    process.exit(1);
+  }
+
+  const latest = (await listReviews(database(local), id)).find((review) => review.state === "done");
+  if (!latest) console.log("There is no automated review of this report; drafting from the report alone.");
+  else if (!["accept", "accept_with_changes"].includes(latest.verdict ?? ""))
+    console.log(`Note: the automated review recommended "${clean(latest.verdict)}". Drafting anyway, as you asked.`);
+  const review: DraftReview = latest
+    ? { verdict: latest.verdict ?? "", reasons: latest.reasons ?? [], suggested: latest.suggested }
+    : { verdict: "none", reasons: [], suggested: null };
+
+  // Drafts go into the files, so the collection they are checked against is the files, not the database.
+  const files = await loadContent();
+  const collection = buildCollection(files.docs);
+  const prompt = buildDraftPrompt(payload, review, collection, note);
+  console.log(`Drafting from ${id} with ${model}…`);
+  const draft = await runDraft(cliModel(model), prompt, collection);
+
+  // The slug was checked by checkDraftAnswer; check again here, where it becomes a path.
+  if (!KINDS.includes(prompt.kind) || !isSlug(draft.slug)) throw new Error("refusing an unsafe path");
+  const docId = `${prompt.kind}/${draft.slug}`;
+  const path = resolve(join(CONTENT_DIR, prompt.kind, `${draft.slug}.md`));
+  if (!path.startsWith(`${resolve(CONTENT_DIR)}/`)) throw new Error("refusing a path outside content/");
+
+  const text = renderDraftFile(prompt.kind, draft, `Drafted by ${model} from report ${id} on ${new Date().toISOString().slice(0, 10)}.`);
+  const parsed = parseDoc(docId, text);
+  if (!parsed.doc) {
+    console.error(`The draft does not parse as a ${prompt.kind} document, so nothing was written:\n${parsed.issues.map((issue) => `  ${clean(issue.message)}`).join("\n")}`);
+    process.exit(1);
+  }
+  try {
+    writeFileSync(path, text, { flag: "wx" }); // never overwrite
+  } catch (error) {
+    console.error(`Not written: ${(error as NodeJS.ErrnoException).code === "EEXIST" ? `${path} already exists` : String(error)}`);
+    process.exit(1);
+  }
+  console.log(`Wrote ${path} (status: draft).`);
+  if (draft.open_questions.length > 0) console.log(`Open questions:\n${draft.open_questions.map((item) => `  - ${clean(item)}`).join("\n")}`);
+
+  const { issues } = await loadContent();
+  const mine = issues.filter((issue) => issue.id === docId);
+  const errors = issues.filter((issue) => issue.severity === "error");
+  console.log(
+    mine.length === 0 && errors.length === 0
+      ? "Content validation passed. Edit the draft before publishing; nothing goes live until it is committed and synced."
+      : `Content validation:\n${issues.map((issue) => `  ${issue.severity} ${clean(issue.id)}: ${clean(issue.message)}`).join("\n")}`,
+  );
+  if (errors.length > 0) process.exit(1);
 } else {
   usage();
 }

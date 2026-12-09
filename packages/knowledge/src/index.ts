@@ -6,3 +6,5 @@ export * from "./render.ts";
 export * from "./markdown.ts";
 export type { Issue } from "./parse.ts";
 export * from "./report.ts";
+export * from "./review.ts";
+export * from "./review-prompts.ts";

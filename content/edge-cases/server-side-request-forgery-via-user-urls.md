@@ -5,8 +5,9 @@ applies_to:
   - components/webhook-delivery
   - recipes/team-messaging
   - components/agent-tools
+  - recipes/knowledge-base
 level: must
-when: the server fetches URLs supplied by users, such as webhook targets or link previews, or chosen by an AI agent
+when: the server fetches URLs supplied by users, such as webhook targets, link previews or pages to import, or chosen by an AI agent
 sources:
   - title: OWASP Server-Side Request Forgery Prevention Cheat Sheet
     url: https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html

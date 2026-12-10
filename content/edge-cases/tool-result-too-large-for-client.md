@@ -5,6 +5,7 @@ status: draft
 tags: [ai, tool-design, pagination]
 applies_to:
   - recipes/mcp-server
+  - components/agent-access
 level: should
 ---
 

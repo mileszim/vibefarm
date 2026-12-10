@@ -7,6 +7,7 @@ applies_to:
   - recipes/team-messaging
   - components/context-retrieval
   - components/semantic-retrieval
+  - components/decision-lineage
 level: must
 ---
 

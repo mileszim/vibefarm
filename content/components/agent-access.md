@@ -45,7 +45,7 @@ The grant itself, meaning the sign-in, consent, tokens and revocation, is [OAuth
 
 ## Behavior
 
-- **Agents act for a person, with that person's access or less.** A grant names the person, the agent, the scopes (for example read, propose, write), and an expiry. Each request is authorized as the person and then checked against the grant. No agent has an account of its own that sees more than the people it serves. See [An agent shows a person content they cannot see](/edge-cases/agent-reads-beyond-its-person).
+- **Agents act for a person, with that person's access or less.** A grant names the person, the agent, the scopes (for example read, propose, write), and an expiry. Each request is authorized as the person and then checked against the grant. No agent has an account of its own that sees more than the people it serves. See [An agent sees or changes what its person cannot](/edge-cases/agent-reads-beyond-its-person).
 - **No long-lived personal tokens in configuration files.** Agents get access through the OAuth flow, where the person approves it, so it can be listed, narrowed and revoked, and it ends when the person is deactivated.
 - **Agents that serve many people need a defined audience.** A support assistant or a bot in a shared channel either acts as each person who asks, one at a time, or uses only content that everyone who will see its answer may see.
 - **Every change records both identities**, as in "changed by the release assistant on behalf of Sam", wherever history is shown.

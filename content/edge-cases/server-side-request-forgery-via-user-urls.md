@@ -4,9 +4,10 @@ summary: Whenever the server fetches a URL a user provided, such as a webhook ta
 applies_to:
   - components/webhook-delivery
   - recipes/team-messaging
+  - components/agent-tools
   - recipes/knowledge-base
 level: must
-when: the server fetches URLs supplied by users, such as webhook targets, link previews or pages to import
+when: the server fetches URLs supplied by users, such as webhook targets, link previews or pages to import, or chosen by an AI agent
 sources:
   - title: OWASP Server-Side Request Forgery Prevention Cheat Sheet
     url: https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html
@@ -14,7 +15,7 @@ sources:
 
 ## Scenario
 
-Someone registers a webhook with the URL of the cloud provider's metadata service, an address only reachable from inside your infrastructure, and reads your server's credentials out of the delivery log's "response body" field. Or they paste a link to an internal admin panel into a message, and the link-preview fetcher helpfully retrieves the page title and description for everyone to see.
+Someone registers a webhook with the URL of the cloud provider's metadata service, an address only reachable from inside your infrastructure, and reads your server's credentials out of the delivery log's "response body" field. Or they paste a link to an internal admin panel into a message, and the link-preview fetcher helpfully retrieves the page title and description for everyone to see. Or an AI assistant with a tool for reading web pages meets an instruction, hidden in a document it was asked to summarise, to read the metadata address and include what it finds in the summary.
 
 Simple checks are bypassed easily: a public hostname that resolves to a private address, a public URL that redirects to a private one, a hostname whose DNS answer changes between the check and the request, or an address written in decimal or IPv6-mapped form.
 

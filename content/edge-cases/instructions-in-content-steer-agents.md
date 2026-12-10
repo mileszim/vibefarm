@@ -26,7 +26,7 @@ Unlike an injection in a single conversation, this one persists. It reaches ever
 
 ## Expected behavior
 
-The response side, meaning labelled tool results and confirmation before consequential actions, is covered by [Text returned by a tool steers the assistant into actions nobody asked for](/edge-cases/tool-result-carries-injected-instructions). What is stored needs its own defences:
+What happens once an agent has read such text is covered elsewhere: labelled tool results and confirmation before consequential actions in [Text returned by a tool steers the assistant into actions nobody asked for](/edge-cases/tool-result-carries-injected-instructions), and limiting what the agent's run can then do in [Instructions hidden in content take over the agent](/edge-cases/instructions-in-content-take-over-agent). What is stored needs its own defences:
 
 - Every page, passage and note stores where it came from: its space, its author, whether a person reviewed it, and whether it originated outside the organisation (imported, indexed from an external source, or written by a guest). Every response to an agent carries this with the content.
 - Content from outside the organisation is marked as external wherever it appears, and cannot become canonical or move into a trusted space without review by a person.

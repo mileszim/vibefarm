@@ -5,13 +5,14 @@ applies_to:
   - patterns/soft-deletion
   - components/full-text-search
   - recipes/team-messaging
+  - components/context-retrieval
   - components/semantic-retrieval
 level: must
 ---
 
 ## Scenario
 
-Someone pastes a password into a channel and deletes the message ten seconds later. The message disappears from the channel. It is still in the search index, so searching for "password" shows it in a snippet. It is still in the email notification already queued for a mentioned colleague. It is in the thread preview cached on the parent message, in the "last message" line of the channel list, and in the nightly export.
+Someone pastes a password into a channel and deletes the message ten seconds later. The message disappears from the channel. It is still in the search index, so searching for "password" shows it in a snippet. It is still in the email notification already queued for a mentioned colleague. It is in the thread preview cached on the parent message, in the "last message" line of the channel list, and in the nightly export. A week later, the AI assistant built into the product quotes it in an answer, because the retrieval index it searches still holds the message's text and embedding.
 
 The same applies to edits: the old text of an edited message remains searchable.
 
